@@ -19,6 +19,12 @@ import FiberManualRecordRoundedIcon from "@mui/icons-material/FiberManualRecordR
 import CampaignRoundedIcon from "@mui/icons-material/CampaignRounded";
 import ArrowForwardRoundedIcon from "@mui/icons-material/ArrowForwardRounded";
 
+import Dialog from "@mui/material/Dialog";
+import DialogTitle from "@mui/material/DialogTitle";
+import DialogContent from "@mui/material/DialogContent";
+import DialogActions from "@mui/material/DialogActions";
+import Divider from "@mui/material/Divider";
+
 import IndexingGuide from "../IndexingGuide.jsx";
 
 const FONT =
@@ -61,33 +67,73 @@ const STAT_CONFIG = [
 // INDEXER DASHBOARD
 // =========================================================
 
-export default function IndexerDashboard({ onNavigate, onReviewGuide }) {
+export default function IndexerDashboard({ user, onNavigate, onReviewGuide, }) {
   const [dashboard, setDashboard] = useState(null);
   const [loading, setLoading] = useState(true);
 
+  // Announcement popup states
+  const [announcementPopupOpen, setAnnouncementPopupOpen] =
+    useState(false);
+
+  const [unreadAnnouncements, setUnreadAnnouncements] =
+    useState([]);
+
+  const announcementStorageKey =
+    `prodtrack_seen_announcements_${user?.id}`;
+
+
   useEffect(() => {
+    let active = true;
+    let fetching = false;
+
     const loadDashboard = async () => {
+      if (fetching || !active) return;
+
+      fetching = true;
+
       try {
         const data = await apiRequest("/dashboard/indexer");
-        setDashboard(data.dashboard);
+
+        if (active) {
+          setDashboard(data.dashboard);
+        }
+
       } catch (error) {
         console.error("Dashboard loading error:", error);
+
       } finally {
-        setLoading(false);
+        fetching = false;
+
+        if (active) {
+          setLoading(false);
+        }
       }
     };
+
     loadDashboard();
+
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        loadDashboard();
+      }
+    }, 60000);
+
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
   }, []);
+
 
   // Build stat cards from live data
   const liveStats = STAT_CONFIG.map((cfg, i) => {
     const values = dashboard
       ? [
-          dashboard.totalReceived,
-          dashboard.totalCompleted,
-          dashboard.totalPending,
-          dashboard.todayProductivity,
-        ]
+        dashboard.totalReceived,
+        dashboard.totalCompleted,
+        dashboard.totalPending,
+        dashboard.todayProductivity,
+      ]
       : [null, null, null, null];
     return {
       ...cfg,
@@ -97,23 +143,249 @@ export default function IndexerDashboard({ onNavigate, onReviewGuide }) {
     };
   });
 
-  const projectUpdates  = dashboard?.projectUpdates        ?? [];
-  const announcements   = dashboard?.announcements         ?? [];
-  const pendingAcks     = dashboard?.pendingAcknowledgements ?? [];
-  const myProjects      = dashboard?.myProjects            ?? [];
-  const banner          = dashboard?.acknowledgementBanner ?? { show: false };
+  const projectUpdates = dashboard?.projectUpdates ?? [];
+  const announcements = dashboard?.announcements ?? [];
+
+  // Check for unread announcements
+  useEffect(() => {
+    if (!user?.id || !dashboard?.announcements?.length) {
+      return;
+    }
+
+    let seenIds = [];
+
+    try {
+      seenIds = JSON.parse(
+        localStorage.getItem(announcementStorageKey) || "[]"
+      );
+
+      if (!Array.isArray(seenIds)) {
+        seenIds = [];
+      }
+    } catch {
+      seenIds = [];
+    }
+
+    const unread = dashboard.announcements.filter(
+      (item) => !seenIds.includes(String(item.id))
+    );
+
+    if (unread.length > 0) {
+      setUnreadAnnouncements(unread);
+      setAnnouncementPopupOpen(true);
+    }
+  }, [dashboard, user?.id, announcementStorageKey]);
+
+  // Mark announcements as acknowledged
+  const handleAnnouncementClose = () => {
+    let seenIds = [];
+
+    try {
+      seenIds = JSON.parse(
+        localStorage.getItem(announcementStorageKey) || "[]"
+      );
+
+      if (!Array.isArray(seenIds)) {
+        seenIds = [];
+      }
+    } catch {
+      seenIds = [];
+    }
+
+    const updatedSeenIds = [
+      ...new Set([
+        ...seenIds,
+        ...unreadAnnouncements.map(
+          (item) => String(item.id)
+        ),
+      ]),
+    ];
+
+    localStorage.setItem(
+      announcementStorageKey,
+      JSON.stringify(updatedSeenIds)
+    );
+
+    setAnnouncementPopupOpen(false);
+    setUnreadAnnouncements([]);
+  };
+  const pendingAcks = dashboard?.pendingAcknowledgements ?? [];
+  const myProjects = dashboard?.myProjects ?? [];
+  const banner = dashboard?.acknowledgementBanner ?? { show: false };
 
   // Latest guide for the IndexingGuide card — first assigned project update
   const latestGuide = projectUpdates.length > 0
     ? {
-        name: projectUpdates[0].title,
-        version: projectUpdates[0].versionLabel,
-        updatedDate: projectUpdates[0].effectiveDate ?? "",
-      }
+      name: projectUpdates[0].title,
+      version: projectUpdates[0].versionLabel,
+      updatedDate: projectUpdates[0].effectiveDate ?? "",
+    }
     : null;
 
   return (
     <Box sx={{ width: "100%", maxWidth: "100%", boxSizing: "border-box" }}>
+
+
+
+      {/* ANNOUNCEMENT POPUP */}
+
+      <Dialog
+        open={announcementPopupOpen}
+        fullWidth
+        maxWidth="sm"
+        disableEscapeKeyDown
+        PaperProps={{
+          sx: {
+            borderRadius: 3,
+            overflow: "hidden",
+          },
+        }}
+      >
+        <DialogTitle
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1.5,
+            bgcolor: "#eef4ff",
+            py: 2,
+          }}
+        >
+          <Box
+            sx={{
+              width: 46,
+              height: 46,
+              borderRadius: "50%",
+              bgcolor: "#dce8ff",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <CampaignRoundedIcon
+              sx={{
+                fontSize: 28,
+                color: "#2f6df0",
+              }}
+            />
+          </Box>
+
+          <Box>
+            <Typography
+              sx={{
+                fontFamily: FONT,
+                fontSize: 18,
+                fontWeight: 800,
+                color: "#1a2434",
+              }}
+            >
+              {unreadAnnouncements.length > 1
+                ? "New Announcements"
+                : "New Announcement"}
+            </Typography>
+
+            <Typography
+              sx={{
+                fontSize: 12,
+                color: "#64748b",
+              }}
+            >
+              Important updates for you
+            </Typography>
+          </Box>
+        </DialogTitle>
+
+        <Divider />
+
+        <DialogContent sx={{ p: 2.5 }}>
+          {unreadAnnouncements.map((item) => (
+            <Box
+              key={item.id}
+              sx={{
+                p: 2,
+                mb: 1.5,
+                bgcolor: "#f8faff",
+                border: "1px solid #dbe5f5",
+                borderLeft: "4px solid #2f6df0",
+                borderRadius: 2,
+              }}
+            >
+              <Box
+                sx={{
+                  display: "flex",
+                  alignItems: "flex-start",
+                  justifyContent: "space-between",
+                  gap: 2,
+                  mb: 1,
+                }}
+              >
+                <Typography
+                  sx={{
+                    fontFamily: FONT,
+                    fontSize: 15,
+                    fontWeight: 800,
+                    color: "#1a2434",
+                  }}
+                >
+                  {item.title}
+                </Typography>
+
+                <Typography
+                  sx={{
+                    fontSize: 12,
+                    color: "#64748b",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {item.date}
+                </Typography>
+              </Box>
+
+              <Typography
+                sx={{
+                  fontFamily: FONT,
+                  fontSize: 14,
+                  lineHeight: 1.7,
+                  color: "#475569",
+                  whiteSpace: "pre-wrap",
+                  overflowWrap: "anywhere",
+                }}
+              >
+                {item.description}
+              </Typography>
+            </Box>
+          ))}
+        </DialogContent>
+
+        <Divider />
+
+        <DialogActions
+          sx={{
+            p: 2,
+            bgcolor: "#f8fafc",
+          }}
+        >
+          <Button
+            variant="contained"
+            startIcon={<CheckCircleRoundedIcon />}
+            onClick={handleAnnouncementClose}
+            sx={{
+              textTransform: "none",
+              fontWeight: 600,
+              borderRadius: 2,
+              px: 2.5,
+              bgcolor: "#2f6df0",
+              boxShadow: "none",
+              "&:hover": {
+                bgcolor: "#1f57c9",
+                boxShadow: "none",
+              },
+            }}
+          >
+            OK, Understood
+          </Button>
+        </DialogActions>
+      </Dialog>
+
       {/* BREADCRUMB */}
       <Typography sx={{ fontFamily: FONT, fontSize: 12.5, color: "#6a7585", mb: 0.5 }}>
         ProdTrack · Indexer
@@ -451,7 +723,7 @@ function StatCards({ stats = [], loading }) {
 // ProjectUpdates
 // =========================================================
 const badgeStyle = {
-  NEW:     { backgroundColor: "#d64545", color: "#fff" },
+  NEW: { backgroundColor: "#d64545", color: "#fff" },
   UPDATED: { backgroundColor: "#d9962b", color: "#fff" },
 };
 
@@ -480,7 +752,7 @@ function Badge({ label }) {
 
 function ProjectUpdates({ updates = [], unreadCount = 0, loading }) {
   return (
-    <PanelCard title="Project updates" subtitle={`(Unread: ${unreadCount})`} onViewAll={() => {}}>
+    <PanelCard title="Project updates" subtitle={`(Unread: ${unreadCount})`} onViewAll={() => { }}>
       {loading ? (
         <Box sx={{ px: 2, py: 1.5 }}>
           {[1, 2].map((i) => <Skeleton key={i} variant="text" height={48} sx={{ mb: 1 }} />)}
@@ -535,7 +807,7 @@ function ProjectUpdates({ updates = [], unreadCount = 0, loading }) {
 // =========================================================
 function Announcements({ announcements = [], loading }) {
   return (
-    <PanelCard title="Announcements" onViewAll={() => {}}>
+    <PanelCard title="Announcements" onViewAll={() => { }}>
       {loading ? (
         <Box sx={{ px: 2, py: 1.5 }}>
           {[1, 2].map((i) => <Skeleton key={i} variant="text" height={48} sx={{ mb: 1 }} />)}
@@ -565,7 +837,7 @@ function Announcements({ announcements = [], loading }) {
                 {item.projectName ? (
                   <FiberManualRecordRoundedIcon sx={{ fontSize: 12, color: "#1f9d6b" }} />
                 ) : (
-                  <BuildRoundedIcon sx={{ fontSize: 15, color: "#6a7585" }} />
+                  <CampaignRoundedIcon sx={{ fontSize: 18, color: "#6a7585" }} />
                 )}
                 <Typography sx={{ fontFamily: FONT, fontWeight: 700, fontSize: 13.5, color: "#1a2434" }}>
                   {item.title}
@@ -590,7 +862,7 @@ function Announcements({ announcements = [], loading }) {
 // =========================================================
 function PendingAcknowledgements({ items = [], loading }) {
   return (
-    <PanelCard title="Pending acknowledgements" onViewAll={() => {}}>
+    <PanelCard title="Pending acknowledgements" onViewAll={() => { }}>
       {loading ? (
         <Box sx={{ px: 2, py: 1.5 }}>
           {[1, 2].map((i) => <Skeleton key={i} variant="text" height={48} sx={{ mb: 1 }} />)}

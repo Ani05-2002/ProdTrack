@@ -197,6 +197,7 @@ export default function UserEntryRestrictions() {
                 border: "1px solid #dbe3ec",
                 borderRadius: 1.5,
                 bgcolor: "#fff",
+                position: "relative",
             }}
         >
             {/* Section heading */}
@@ -248,11 +249,16 @@ export default function UserEntryRestrictions() {
                     display: "grid",
 
                     gridTemplateColumns: {
-                        xs: "1fr",
-                        md: "repeat(2, minmax(0, 1fr))",
+                        xs: "minmax(0, 230px)",
+                        sm: "repeat(2, minmax(0, 230px))",
                     },
 
                     gap: 2,
+                    justifyContent: "start",
+
+                    "& .MuiOutlinedInput-root": {
+                        height: 48,
+                    },
                 }}
             >
                 {/* Select Indexer */}
@@ -368,7 +374,7 @@ export default function UserEntryRestrictions() {
                     }}
 
                     sx={{
-                        gridColumn: "1 / -1",
+                        width: "100%",
                     }}
                 />
             </Box>
@@ -390,8 +396,14 @@ export default function UserEntryRestrictions() {
                 sx={{
                     display: "flex",
                     justifyContent: "flex-end",
-                    mt: 2,
-                    mb: 3,
+                    position: {
+                        xs: "static",
+                        md: "absolute",
+                    },
+                    top: 20,
+                    right: 20,
+                    mt: { xs: 2, md: 0 },
+                    mb: { xs: 3, md: 0 },
                 }}
             >
                 <Button
@@ -425,6 +437,7 @@ export default function UserEntryRestrictions() {
             <Typography
                 sx={{
                     fontWeight: 800,
+                    mt: 3,
                     mb: 1,
                 }}
             >

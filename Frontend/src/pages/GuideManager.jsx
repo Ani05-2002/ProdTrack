@@ -22,6 +22,8 @@ import {
 // Imports the close icon used by dialogs.
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 
+import CampaignRoundedIcon from "@mui/icons-material/CampaignRounded";
+
 // Imports the existing shared Core Team page components.
 import CorePageShell, {
   CoreTable,
@@ -38,7 +40,6 @@ import { apiRequest } from "../lib/api.js";
 // ======================================================
 
 function AcknowledgementCoreTeam({ value }) {
-  // Converts the API value into a safe number for the progress bar.
   const percentage = Number(value) || 0;
 
   return (
@@ -84,7 +85,7 @@ function AcknowledgementCoreTeam({ value }) {
 // CORE TEAM GUIDE MANAGER
 // ======================================================
 
-function GuideManagerCoreTeam() {
+function GuideManagerCoreTeam({ roleKey }) {
   // Stores the Guide Manager table data returned by the backend.
   const [guides, setGuides] = useState([]);
   // Stores the projects loaded dynamically from the backend.
@@ -190,6 +191,69 @@ function GuideManagerCoreTeam() {
     setSectionSaving,
   ] = useState(false);
 
+  const [announcementOpen, setAnnouncementOpen] =
+    useState(false);
+
+  const [announcementTitle, setAnnouncementTitle] =
+    useState("");
+
+  const [announcementBody, setAnnouncementBody] =
+    useState("");
+
+  const [announcementSaving, setAnnouncementSaving] =
+    useState(false);
+
+  // Publishes announcements to all Indexers.
+  const handlePublishAnnouncement = async () => {
+    const title = announcementTitle.trim();
+    const body = announcementBody.trim();
+
+    if (!title || !body) {
+      setNoticeMessage("Please enter title and message.");
+      setNoticeSeverity("error");
+      setNotice(true);
+      return;
+    }
+
+    try {
+      setAnnouncementSaving(true);
+
+      const response = await apiRequest(
+        "/guides/manage/announcement",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            title,
+            body,
+          }),
+        }
+      );
+
+      setNoticeMessage(
+        response.message ||
+        "Announcement published successfully."
+      );
+
+      setNoticeSeverity("success");
+      setNotice(true);
+
+      setAnnouncementOpen(false);
+      setAnnouncementTitle("");
+      setAnnouncementBody("");
+
+    } catch (error) {
+      setNoticeMessage(
+        error.message ||
+        "Failed to publish announcement."
+      );
+
+      setNoticeSeverity("error");
+      setNotice(true);
+
+    } finally {
+      setAnnouncementSaving(false);
+    }
+  };
   // ======================================================
   // LOAD GUIDE MANAGER DATA
   // ======================================================
@@ -855,17 +919,26 @@ function GuideManagerCoreTeam() {
 
   return (
     <>
+
       <CorePageShell
         title="Guide manager"
         description="Upload guide versions, track acknowledgements and send updates to assigned indexers."
         actionLabel="Upload new version"
-        actionIcon={
-          <UploadAction />
-        }
-        actionHandler={
-          openUploadDialog
+        actionIcon={<UploadAction />}
+        actionHandler={openUploadDialog}
+        headerExtra={
+          roleKey === "administrator" && (
+            <Button
+              variant="contained"
+              startIcon={<CampaignRoundedIcon />}
+              onClick={() => setAnnouncementOpen(true)}
+            >
+              Announcement
+            </Button>
+          )
         }
       >
+
         <Typography
           sx={{
             fontSize: 14,
@@ -1186,6 +1259,128 @@ function GuideManagerCoreTeam() {
           )}
         </Box>
       </CorePageShell>
+
+
+      {/* Administrator Announcement Dialog */}
+
+      <Dialog
+        open={announcementOpen}
+        onClose={() => {
+          if (!announcementSaving) {
+            setAnnouncementOpen(false);
+          }
+        }}
+        fullWidth
+        maxWidth="sm"
+      >
+        <DialogTitle
+          sx={{
+            fontWeight: 800,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+          }}
+        >
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              gap: 1,
+            }}
+          >
+            <CampaignRoundedIcon color="primary" />
+            Create Announcement
+          </Box>
+
+          <IconButton
+            disabled={announcementSaving}
+            onClick={() => setAnnouncementOpen(false)}
+          >
+            <CloseRoundedIcon />
+          </IconButton>
+        </DialogTitle>
+
+        <Divider />
+
+        <DialogContent>
+          <Typography
+            sx={{
+              fontSize: 13,
+              color: "#64748b",
+              mb: 3,
+            }}
+          >
+            Publish an announcement to all Indexers.
+          </Typography>
+
+          <TextField
+            fullWidth
+            required
+            label="Announcement Title"
+            placeholder="e.g. Holiday Notice"
+            value={announcementTitle}
+            disabled={announcementSaving}
+            onChange={(e) =>
+              setAnnouncementTitle(e.target.value)
+            }
+            inputProps={{ maxLength: 160 }}
+            sx={{ mb: 3 }}
+          />
+
+          <TextField
+            fullWidth
+            required
+            multiline
+            rows={5}
+            label="Announcement Message"
+            placeholder="Enter your announcement here..."
+            value={announcementBody}
+            disabled={announcementSaving}
+            onChange={(e) =>
+              setAnnouncementBody(e.target.value)
+            }
+            inputProps={{ maxLength: 500 }}
+            helperText={`${announcementBody.length}/500 characters`}
+          />
+
+          <Alert severity="info" sx={{ mt: 2 }}>
+            This announcement will be visible to all
+            Indexers on their dashboard.
+          </Alert>
+        </DialogContent>
+
+        <Divider />
+
+        <DialogActions
+          sx={{
+            p: 2,
+            bgcolor: "#f8fafc",
+          }}
+        >
+          <Button
+            disabled={announcementSaving}
+            onClick={() => setAnnouncementOpen(false)}
+          >
+            Cancel
+          </Button>
+
+          <Button
+            variant="contained"
+            startIcon={<CampaignRoundedIcon />}
+            onClick={handlePublishAnnouncement}
+            disabled={
+              announcementSaving ||
+              !announcementTitle.trim() ||
+              !announcementBody.trim()
+            }
+          >
+            {announcementSaving
+              ? "Publishing..."
+              : "Publish Announcement"}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
 
       {/* Keeps the existing Upload Guide dialog design. */}
       <Dialog

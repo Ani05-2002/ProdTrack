@@ -305,96 +305,110 @@ function ProjectRules({ projects, onProjectChange }) {
         Auto-lock timing per project
       </Typography>
 
-      <Table size="small">
-        <TableHead>
-          <TableRow
-            sx={{
-              bgcolor: "#f8fafc",
-            }}
-          >
-            {["PROJECT", "AUTO-LOCK", "GRACE"].map((header) => (
-              <TableCell
-                key={header}
-                sx={{
-                  color: "#526581",
-                  fontSize: 11,
-                  fontWeight: 800,
-                  py: 1.4,
-                }}
-              >
-                {header}
-              </TableCell>
-            ))}
-          </TableRow>
-        </TableHead>
+      <Box
+        sx={{
+          maxHeight: 440,
+          overflowY: "auto",
+          scrollbarWidth: "none",
+          msOverflowStyle: "none",
 
-        <TableBody>
-          {projects.map((project) => (
-            <TableRow key={project.projectId}>
-              <TableCell
-                sx={{
-                  fontSize: 13,
-                  py: 1.4,
-                }}
-              >
-                {project.projectName}
-              </TableCell>
-
-              <TableCell
-                sx={{
-                  fontSize: 13,
-                  fontWeight: 700,
-                  py: 1.4,
-                  minWidth: 130,
-                }}
-              >
-                <TextField
-                  type="time"
-                  size="small"
-                  value={project.autoLockTime}
-                  onChange={(event) =>
-                    onProjectChange(
-                      project.projectId,
-                      "autoLockTime",
-                      event.target.value
-                    )
-                  }
-                  sx={inputSx}
-                  inputProps={{
-                    step: 60,
+          "&::-webkit-scrollbar": {
+            display: "none",
+          },
+        }}
+      >
+        <Table size="small" stickyHeader>
+          <TableHead>
+            <TableRow
+              sx={{
+                bgcolor: "#f8fafc",
+              }}
+            >
+              {["PROJECT", "AUTO-LOCK", "GRACE"].map((header) => (
+                <TableCell
+                  key={header}
+                  sx={{
+                    color: "#526581",
+                    fontSize: 11,
+                    fontWeight: 800,
+                    py: 1.4,
+                    bgcolor: "#dfe7f6",
                   }}
-                />
-              </TableCell>
-
-              <TableCell
-                sx={{
-                  color: "#526581",
-                  fontSize: 13,
-                  py: 1.4,
-                  minWidth: 110,
-                }}
-              >
-                <TextField
-                  type="number"
-                  size="small"
-                  value={project.graceMinutes}
-                  onChange={(event) =>
-                    onProjectChange(
-                      project.projectId,
-                      "graceMinutes",
-                      event.target.value
-                    )
-                  }
-                  sx={inputSx}
-                  inputProps={{
-                    min: 0,
-                  }}
-                />
-              </TableCell>
+                >
+                  {header}
+                </TableCell>
+              ))}
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+          </TableHead>
+
+          <TableBody>
+            {projects.map((project) => (
+              <TableRow key={project.projectId}>
+                <TableCell
+                  sx={{
+                    fontSize: 13,
+                    py: 1.4,
+                  }}
+                >
+                  {project.projectName}
+                </TableCell>
+
+                <TableCell
+                  sx={{
+                    fontSize: 13,
+                    fontWeight: 700,
+                    py: 1.4,
+                    minWidth: 130,
+                  }}
+                >
+                  <TextField
+                    type="time"
+                    size="small"
+                    value={project.autoLockTime}
+                    onChange={(event) =>
+                      onProjectChange(
+                        project.projectId,
+                        "autoLockTime",
+                        event.target.value
+                      )
+                    }
+                    sx={inputSx}
+                    inputProps={{
+                      step: 60,
+                    }}
+                  />
+                </TableCell>
+
+                <TableCell
+                  sx={{
+                    color: "#526581",
+                    fontSize: 13,
+                    py: 1.4,
+                    minWidth: 110,
+                  }}
+                >
+                  <TextField
+                    type="number"
+                    size="small"
+                    value={project.graceMinutes}
+                    onChange={(event) =>
+                      onProjectChange(
+                        project.projectId,
+                        "graceMinutes",
+                        event.target.value
+                      )
+                    }
+                    sx={inputSx}
+                    inputProps={{
+                      min: 0,
+                    }}
+                  />
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </Box>
     </Paper>
   );
 }

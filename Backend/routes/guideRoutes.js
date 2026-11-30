@@ -12,6 +12,9 @@ const guideUpload = require(
   "../middleware/guideUploadMiddleware"
 );
 
+const {
+  createAnnouncement,
+} = require("../controllers/announcementController");
 // Imports all shared Guide controller functions.
 const {
   getLatestGuide,
@@ -31,9 +34,18 @@ const {
 // Creates the shared Guide router.
 const router = express.Router();
 
+
 // ======================================================
 // CORE TEAM / ADMINISTRATOR GUIDE MANAGER
 // ======================================================
+
+// Administrator announcement publishing
+router.post(
+  "/manage/announcement",
+  authenticate,
+  allowRoles("administrator"),
+  createAnnouncement
+);
 
 // Gets all latest guides with acknowledgement percentages.
 router.get(
