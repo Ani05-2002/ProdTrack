@@ -170,6 +170,7 @@ export default function Sidebar({
 
 
   const [attendanceCount, setAttendanceCount] = useState(0);
+  const [recruitmentCount, setRecruitmentCount] = useState(0);
 
 
   // Stores the live pending correction/approval count for Team Lead, Core Team and Administrator.
@@ -225,7 +226,29 @@ export default function Sidebar({
         setAttendanceCount(0);
       }
 
+      // HR Recruitment badge - unread candidate applications
+      if (roleKey === "hr") {
+        requests.push(
+          apiRequest("/recruitment/notifications/count")
+            .then((data) => {
+              if (!active) return;
 
+              setRecruitmentCount(
+                Number(data.unread_count || 0)
+              );
+            })
+            .catch((error) => {
+              console.error(
+                "HR recruitment badge error:",
+                error
+              );
+
+              // Keep the previous count if the request fails.
+            })
+        );
+      } else if (active) {
+        setRecruitmentCount(0);
+      }
       // Team Lead, Core Team and Administrator use the existing approval summary for pending corrections.
       if (["teamLead", "coreTeam", "administrator"].includes(roleKey)) {
         requests.push(
@@ -320,6 +343,20 @@ export default function Sidebar({
             ? {
               dot: true,
               text: String(attendanceCount),
+              color: "error",
+            }
+            : null,
+      };
+    }
+
+    if (roleKey === "hr" && item.page === "recruitment") {
+      return {
+        ...item,
+        badge:
+          recruitmentCount > 0
+            ? {
+              dot: true,
+              text: String(recruitmentCount),
               color: "error",
             }
             : null,

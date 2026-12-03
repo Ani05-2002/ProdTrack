@@ -118,53 +118,68 @@ export const apiRequest = async (endpoint, options = {}) => {
   return data;
 };
 
-export const apiDownload = async (endpoint) => {
-  console.log("API DOWNLOAD STARTED:", endpoint);
-  const token = getToken();
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 30000);
 
-  let response;
+export const apiDownload = async (endpoint) => {
+  const token = getToken();
+
+  const controller = new AbortController();
+
+  const timeoutId = setTimeout(
+    () => controller.abort(),
+    30000
+  );
 
   try {
-    response = await fetch(`${API_URL}${endpoint}`, {
-      signal: controller.signal,
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-  } catch (error) {
-    if (error?.name === "AbortError") {
-      throw new Error("File download timed out. Please try again.");
+    const response = await fetch(
+      `${API_URL}${endpoint}`,
+      {
+        signal: controller.signal,
+        headers: token
+          ? { Authorization: `Bearer ${token}` }
+          : {},
+      }
+    );
+
+    if (!response.ok) {
+      if (response.status === 401 && token) {
+        clearAuthStorage();
+
+        window.dispatchEvent(
+          new Event(AUTH_EVENT)
+        );
+      }
+
+      const data = await readResponseBody(response);
+
+      throw new Error(
+        buildErrorMessage(response, data) ||
+        "Failed to download file"
+      );
     }
 
-    throw new Error(
-      `Cannot reach API at ${API_URL}. Check that the Node app is running.`
-    );
+    // Return the authenticated file as a Blob.
+    return await response.blob();
+
+  } catch (error) {
+    if (error?.name === "AbortError") {
+      throw new Error(
+        "File download timed out. Please try again."
+      );
+    }
+
+    if (error instanceof TypeError) {
+      throw new Error(
+        `Cannot reach API at ${API_URL}. Check that the Node app is running.`
+      );
+    }
+
+    throw error;
+
   } finally {
     clearTimeout(timeoutId);
   }
-
-  if (!response.ok) {
-    if (response.status === 401 && token) {
-      clearAuthStorage();
-      window.dispatchEvent(new Event(AUTH_EVENT));
-    }
-
-    const data = await readResponseBody(response);
-    throw new Error(buildErrorMessage(response, data) || "Failed to download file");
-  }
-
-  // Converts the successful file response into a browser Blob.
-  const blob = await response.blob();
-
-  // Logs the downloaded file information for debugging.
-  console.log("API DOWNLOAD BLOB:", {
-    size: blob.size,
-    type: blob.type,
-  });
-
-  // Returns the completed Blob to the Indexing Guide page.
-  return blob;
 };
+
 
 export { API_URL, AUTH_EVENT };
 

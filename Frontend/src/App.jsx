@@ -7,6 +7,7 @@ import SignIn from "./components/SignIn.jsx";
 import GuideUpdateModal from "./components/GuideUpdateModal.jsx";
 import DashboardLayout from "./Layouts/DashboardLayout.jsx";
 import AppRoutes from "./routes/AppRoutes.jsx";
+import PublicRecruitmentForm from "./pages/public/PublicRecruitmentForm.jsx";
 import { useToast } from "./components/ToastProvider.jsx";
 import { apiRequest, AUTH_EVENT } from "./lib/api.js";
 
@@ -27,6 +28,24 @@ const getStoredUser = () => {
 };
 
 export default function App() {
+  const publicRoute = window.location.pathname.match(
+    /^\/apply\/([a-zA-Z0-9-]+)\/?$/
+  );
+
+  // Public candidate registration without authentication.
+  if (publicRoute) {
+    return (
+      <PublicRecruitmentForm
+        slug={publicRoute[1]}
+      />
+    );
+  }
+
+  // Existing authenticated ProdTrack application.
+  return <AuthenticatedApp />;
+}
+
+function AuthenticatedApp() {
   const [user, setUser] = useState(getStoredUser);
   const [page, setPage] = useState("dashboard");
   // Stores extra information passed while navigating, such as the selected project.

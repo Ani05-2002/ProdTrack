@@ -26,6 +26,7 @@ import HRDashboard from "../pages/HR/Dashboard.jsx";
 // Import HR Attendance page for leave approval and rejection.
 import HRAttendance from "../pages/HR/Attendance.jsx";
 import HROurTeam from "../pages/HR/OurTeam.jsx";
+import Recruitment from "../pages/HR/Recruitment.jsx";
 const dashboards = {
   indexer: IndexerDashboard,
   teamLead: TeamLeadDashboard,
@@ -78,6 +79,7 @@ const rolePages = {
     // HR can review Indexer and Team Leader leave requests.
     attendance: HRAttendance,
     "our-team": HROurTeam,
+     recruitment: Recruitment,
   },
 };
 

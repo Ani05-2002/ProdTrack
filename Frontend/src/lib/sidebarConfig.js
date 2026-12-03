@@ -15,6 +15,7 @@ export const sidebarConfig = {
   hr: [
     { label: "Dashboard", icon: "🏠", page: "dashboard" },
     { label: "Attendance", icon: "🗓️", page: "attendance" },
+    { label: "Recruitment", icon: "💼", page: "recruitment" },
     { label: "Our Team", icon: "👥", page: "our-team" },
     { label: "Notifications", icon: "🔔", page: "notifications" },
     { label: "My Profile", icon: "👤", page: "my-profile" },

@@ -96,6 +96,12 @@ const settingsRoutes = require("./routes/settingsRoutes");
 const adminDashboardRoutes = require("./routes/administrator/dashboardRoutes");
 const searchRoutes = require("./routes/searchRoutes");
 const hrRoutes = require("./routes/HR/hrRoutes");
+const recruitmentRoutes = require("./routes/recruitmentRoutes");
+const publicRecruitmentRoutes = require("./routes/publicRecruitmentRoutes");
+const {
+  startRecruitmentCleanupJobs,
+} = require("./Jobs/recruitmentCleanupJob");
+
 
 app.set("trust proxy", 1);
 
@@ -247,7 +253,8 @@ app.use("/api/settings", settingsRoutes);
 app.use("/api/admin", adminDashboardRoutes);
 app.use("/api/search", searchRoutes);
 app.use("/api/hr", hrRoutes);
-
+app.use("/api/recruitment", recruitmentRoutes);
+app.use("/api/public/recruitment", publicRecruitmentRoutes);
 // UPDATED: Automatic locking scheduler
 // Indexer entries must be reviewed before they can be locked.
 
@@ -422,6 +429,7 @@ process.on("unhandledRejection", (reason) => {
 const PORT = Number(process.env.PORT) || 4400;
 const HOST = process.env.HOST || "0.0.0.0";
 
+
 const onListening = () => {
   writeLog(
     "app.log",
@@ -444,6 +452,12 @@ const onListening = () => {
     "INFO",
     "[BOOT] Health: GET /api/health/live | DB: GET /api/health | GET /api/test-db",
   );
+
+  // ======================================================
+  // START RECRUITMENT CLEANUP SCHEDULER
+  // ======================================================
+
+  startRecruitmentCleanupJobs();
 };
 
 const bindServer = () =>
