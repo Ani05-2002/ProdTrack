@@ -35,26 +35,37 @@ const dashboards = {
   hr: HRDashboard,
 };
 
+
 const rolePages = {
   indexer: {
     "daily-entry": DailyEntry,
     "daily-work-statement": DailyWorkStatement,
     "indexing-guide": IndexingGuide,
+
     // Temporarily disabled for Indexer.
-    // Uncomment if the client wants the Projects page again.
     // projects: Projects,
+
     attendance: Attendance,
     corrections: CorrectionApprovals,
   },
+
   teamLead: {
     "daily-entry": DailyEntry,
+
+    // Personal Daily Work Statement.
+    "daily-work-statement": DailyWorkStatement,
+
     projects: Projects,
     "indexing-guide": IndexingGuide,
     attendance: Attendance,
     corrections: CorrectionApprovals,
     "my-team": MyTeam,
   },
+
   coreTeam: {
+    // Personal worksheet for all management roles.
+    "daily-work-statement": DailyWorkStatement,
+
     "analytics-kpis": AnalyticsKpis,
     "project-master": ProjectMaster,
     users: UserMaster,
@@ -63,25 +74,34 @@ const rolePages = {
     corrections: CorrectionApprovals,
     compliance: Compliance,
   },
+
   administrator: {
+    // Admin's personal worksheet.
+    // Save Draft and Export Excel.
+    "daily-work-statement": DailyWorkStatement,
+
     "analytics-kpis": AnalyticsKpis,
     "project-master": ProjectMaster,
     users: UserMaster,
     "assignment-matrix": AssignmentMatrix,
     "guide-manager": GuideManager,
     corrections: CorrectionApprovals,
-    compliance: Compliance,          // ← yeh line add karo
+    compliance: Compliance,
     "locking-rules": LockingRules,
     "audit-log": AuditLog,
     settings: Settings,
   },
+
   hr: {
-    // HR can review Indexer and Team Leader leave requests.
+    // HR's personal worksheet.
+    "daily-work-statement": DailyWorkStatement,
+
     attendance: HRAttendance,
     "our-team": HROurTeam,
-     recruitment: Recruitment,
+    recruitment: Recruitment,
   },
 };
+
 
 const commonPages = {
   "my-profile": MyProfile,

@@ -46,6 +46,7 @@ import LinkRoundedIcon from "@mui/icons-material/LinkRounded";
 import FolderRoundedIcon from "@mui/icons-material/FolderRounded";
 // Adds an icon at the end of the password input.
 import InputAdornment from "@mui/material/InputAdornment";
+import BreakConfigurationFields from "./BreakConfigurationFields.jsx";
 
 // Makes the eye icon clickable.
 // import IconButton from "@mui/material/IconButton";
@@ -726,6 +727,8 @@ export function CoreFormDialog({
 
               // Allows the password eye button to be positioned inside this field.
               position: "relative",
+              gridColumn: field.fullWidth ? "1 / -1" : undefined,
+              minWidth: 0,
             }}
           >
             {/* Label rendered outside and above the input box, always visible. */}
@@ -747,7 +750,209 @@ export function CoreFormDialog({
 
             {/* Input box with no MUI floating label — just a clean placeholder. */}
             {/* Multiple selection using checkboxes */}
-            {field.type === "multiselect" ? (
+
+            {field.type === "break-configuration" ? (
+
+              <BreakConfigurationFields
+                value={values[field.name] || []}
+
+                onChange={(newBreaks) =>
+                  update(field.name, newBreaks)
+                }
+              />
+
+            ) : field.type === "project-multiselect" ? (
+              <FormControl fullWidth size="small">
+
+                <Select
+                  id={`field-${field.name}`}
+                  multiple
+                  displayEmpty
+
+                  value={
+                    Array.isArray(values[field.name])
+                      ? values[field.name]
+                      : []
+                  }
+
+                  onChange={(event) => {
+                    const allIds = field.options.map(
+                      (option) => option.value
+                    );
+
+                    const current = Array.isArray(values[field.name])
+                      ? values[field.name]
+                      : [];
+
+                    const next = Array.isArray(event.target.value)
+                      ? event.target.value
+                      : event.target.value.split(",");
+
+                    // Select or deselect all projects.
+                    if (next.includes("__ALL_PROJECTS__")) {
+                      const allSelected =
+                        allIds.length > 0 &&
+                        allIds.every((id) => current.includes(id));
+
+                      update(
+                        field.name,
+                        allSelected ? [] : allIds
+                      );
+
+                      return;
+                    }
+
+                    update(
+                      field.name,
+                      next.filter((id) => allIds.includes(id))
+                    );
+                  }}
+
+                  input={<OutlinedInput />}
+
+                  renderValue={(selected) => {
+                    if (selected.length === 0) {
+                      return (
+                        <Box
+                          component="span"
+                          sx={{ color: "#9ca3af" }}
+                        >
+                          Select...
+                        </Box>
+                      );
+                    }
+
+                    if (
+                      field.options.length > 0 &&
+                      field.options.every((option) =>
+                        selected.includes(option.value)
+                      )
+                    ) {
+                      return "All projects";
+                    }
+
+                    if (selected.length === 1) {
+                      return field.options.find(
+                        (option) => option.value === selected[0]
+                      )?.label || "1 project selected";
+                    }
+
+                    return `${selected.length} projects selected`;
+                  }}
+
+                  sx={{
+                    borderRadius: 1.2,
+                    bgcolor: "#ffffff",
+                  }}
+
+                  MenuProps={{
+                    anchorOrigin: {
+                      vertical: "bottom",
+                      horizontal: "left",
+                    },
+
+                    transformOrigin: {
+                      vertical: "top",
+                      horizontal: "left",
+                    },
+
+                    variant: "menu",
+
+                    MenuListProps: {
+                      disablePadding: true,
+                    },
+
+                    slotProps: {
+                      paper: {
+                        sx: {
+                          // Five visible options (40px each).
+                          maxHeight: "200px !important",
+
+                          overflowY: "auto",
+
+                          // Hide scrollbar but allow scrolling.
+                          scrollbarWidth: "none",
+                          msOverflowStyle: "none",
+
+                          "&::-webkit-scrollbar": {
+                            display: "none",
+                          },
+
+                          borderRadius: 1.5,
+
+                          "& .MuiMenuItem-root": {
+                            height: 40,
+                            minHeight: 40,
+                            py: 0,
+                            gap: 1,
+                          },
+                        },
+                      },
+                    },
+                  }}
+                >
+
+                  {/* INDIVIDUAL PROJECT CHECKBOXES */}
+
+                  {field.options.map((option) => (
+                    <MenuItem
+                      key={option.value}
+                      value={option.value}
+                      title={option.label}
+                    >
+                      <Checkbox
+                        size="small"
+                        sx={{ p: 0, pointerEvents: "none" }}
+                        checked={
+                          Array.isArray(values[field.name]) &&
+                          values[field.name].includes(option.value)
+                        }
+                        tabIndex={-1}
+                      />
+
+                      <ListItemText
+                        primary={option.label}
+                        primaryTypographyProps={{
+                          fontSize: 14,
+                          noWrap: true,
+                        }}
+                      />
+                    </MenuItem>
+                  ))}
+
+                  {/* SELECT ALL PROJECTS */}
+
+                  <MenuItem
+                    value="__ALL_PROJECTS__"
+                    disabled={field.options.length === 0}
+                  >
+                    <Checkbox
+                      size="small"
+                      sx={{ p: 0, pointerEvents: "none" }}
+                      tabIndex={-1}
+                      checked={
+                        field.options.length > 0 &&
+                        field.options.every((option) =>
+                          (values[field.name] || []).includes(
+                            option.value
+                          )
+                        )
+                      }
+                      indeterminate={
+                        (values[field.name] || []).length > 0 &&
+                        (values[field.name] || []).length <
+                        field.options.length
+                      }
+                    />
+
+                    <ListItemText primary="All projects" />
+                  </MenuItem>
+
+                </Select>
+
+              </FormControl>
+            ) : field.type === "multiselect" ? (
+
               <FormControl fullWidth size="small" error={Boolean(errors[field.name])}>
                 <Select
                   multiple

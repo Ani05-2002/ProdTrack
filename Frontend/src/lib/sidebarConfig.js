@@ -15,8 +15,10 @@ export const sidebarConfig = {
   hr: [
     { label: "Dashboard", icon: "🏠", page: "dashboard" },
     { label: "Attendance", icon: "🗓️", page: "attendance" },
+    { label: "Daily Work Statement", icon: "📋", page: "daily-work-statement" },
     { label: "Recruitment", icon: "💼", page: "recruitment" },
     { label: "Our Team", icon: "👥", page: "our-team" },
+    {label: "Work & Break Reports", page: "reports",icon: "⏱️",},
     { label: "Notifications", icon: "🔔", page: "notifications" },
     { label: "My Profile", icon: "👤", page: "my-profile" },
   ],
@@ -42,6 +44,7 @@ export const sidebarConfig = {
   teamLead: [
     { label: "Dashboard", icon: "🏠", page: "dashboard" },
     { label: "Daily Entry", icon: "📝", page: "daily-entry" },
+    { label: "Daily Work Statement", icon: "📋", page: "daily-work-statement" },
     { label: "My Team", icon: "👥", page: "my-team" },
     { label: "Projects", icon: "📁", page: "projects" },
 
@@ -59,6 +62,7 @@ export const sidebarConfig = {
 
   coreTeam: [
     { label: "Dashboard", icon: "🏠", page: "dashboard" },
+    { label: "Daily Work Statement", icon: "📋", page: "daily-work-statement" },
     { label: "Analytics & KPIs", icon: "📈", page: "analytics-kpis" },
     { label: "Project Master", icon: "📁", page: "project-master" },
     { label: "Users", icon: "👥", page: "users" },
@@ -92,6 +96,7 @@ export const sidebarConfig = {
     { label: "Analytics & KPIs", icon: "📈", page: "analytics-kpis" },
     { label: "Audit Log", icon: "📜", page: "audit-log" },
     { label: "Settings", icon: "⚙️", page: "settings" },
+    { label: "Daily Work Statement", icon: "📋", page: "daily-work-statement" },
 
     // Prevents the common Corrections item from appearing twice.
     ...common.filter((item) => item.page !== "corrections"),

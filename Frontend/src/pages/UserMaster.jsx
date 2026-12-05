@@ -195,6 +195,84 @@ function UserMasterPage({
   // Stores the user currently being edited; null means Add User mode.
   const [selectedUser, setSelectedUser] = useState(null);
 
+  // Stores existing break configurations for Edit User.
+
+  const [breakLoad, setBreakLoad] = useState(null);
+
+  const breakTargetId =
+    selectedUser &&
+      getRoleLabelFromId(selectedUser.role_id) === "Indexer"
+      ? selectedUser.id
+      : null;
+
+  const breakReady =
+    !breakTargetId ||
+    (
+      breakLoad?.userId === breakTargetId &&
+      !breakLoad?.error
+    );
+
+  // Load existing breaks before opening the Edit User form.
+
+  useEffect(() => {
+
+    setBreakLoad(null);
+
+    if (!open || !breakTargetId) {
+      return;
+    }
+
+    let active = true;
+
+    const loadBreakConfiguration = async () => {
+
+      try {
+
+        const response = await apiRequest(
+          `/work-time/break-config/${breakTargetId}`
+        );
+
+        if (
+          !response?.success ||
+          !Array.isArray(response.breaks)
+        ) {
+          throw new Error(
+            response?.message ||
+            "Unable to load break configuration."
+          );
+        }
+
+        if (!active) return;
+
+        setBreakLoad({
+          userId: breakTargetId,
+
+          breaks: response.breaks.map((item) => ({
+            breakName: item.breakName,
+            durationMinutes: item.durationMinutes,
+          })),
+        });
+
+      } catch (error) {
+
+        if (!active) return;
+
+        setBreakLoad({
+          userId: breakTargetId,
+          error:
+            error.message ||
+            "Failed to load break configuration.",
+        });
+      }
+    };
+
+    loadBreakConfiguration();
+
+    return () => {
+      active = false;
+    };
+
+  }, [open, breakTargetId]);
   const handledSearchTargetRef = useRef(null);
 
   // Controls whether New Password fields are shown in Edit User mode.
@@ -708,13 +786,23 @@ function UserMasterPage({
         name: "projects",
         label: "Assigned projects",
         placeholder: "Select...",
-        options: [
-          ...projects.map(
-            (project) =>
-              project.project_name
-          ),
-          "All projects",
-        ],
+        type: "project-multiselect",
+
+        options: projects.map((project) => ({
+          value: String(project.id),
+          label: project.project_name,
+        })),
+      },
+      {
+        name: "breaks",
+        label: "Daily Breaks",
+        type: "break-configuration",
+
+        fullWidth: true,
+
+        visibleWhen: (values) =>
+          values.role === "Indexer" &&
+          values.status !== "Inactive",
       },
     ],
     [teamLeads, projects, departments, shifts, administrator, selectedUser, changePassword]
@@ -813,7 +901,8 @@ function UserMasterPage({
         shift: "",
         lead: "",
         status: "",
-        projects: "",
+        projects: [],
+        breaks: [],
       };
     }
 
@@ -822,24 +911,16 @@ function UserMasterPage({
       selectedUser.team_lead_name || "";
 
     // Determines how the current project assignment should appear in the existing single-select control.
-    let projectValue = "";
+    // Load all previously assigned active projects.
+    const assignedProjectIds = new Set(
+      (selectedUser.project_ids || []).map(String)
+    );
 
-    // Shows the project directly when exactly one project is assigned.
-    if (
-      selectedUser.projects?.length === 1
-    ) {
-      projectValue =
-        selectedUser.projects[0];
-    }
-
-    // Shows All projects when every active project is assigned.
-    if (
-      projects.length > 0 &&
-      selectedUser.project_ids?.length ===
-      projects.length
-    ) {
-      projectValue = "All projects";
-    }
+    const projectValue = projects
+      .filter((project) =>
+        assignedProjectIds.has(String(project.id))
+      )
+      .map((project) => String(project.id));
 
     return {
       // Load the existing Employee ID.
@@ -875,8 +956,17 @@ function UserMasterPage({
           ? "Inactive"
           : "Active",
       projects: projectValue,
+      breaks:
+        breakLoad?.userId === breakTargetId
+          ? breakLoad?.breaks || []
+          : [],
     };
-  }, [selectedUser, projects]);
+  }, [
+    selectedUser,
+    projects,
+    breakLoad,
+    breakTargetId,
+  ]);
 
 
   // ==========================================================
@@ -884,33 +974,19 @@ function UserMasterPage({
   // ==========================================================
 
   // Converts the form's project dropdown selection into project IDs expected by the backend.
-  const getSelectedProjectIds = (
-    projectSelection
-  ) => {
-    // Assigns every active project when All projects is selected.
-    if (
-      projectSelection ===
-      "All projects"
-    ) {
-      return projects.map(
-        (project) => project.id
-      );
-    }
+  const getSelectedProjectIds = (projectSelection) => {
+    const selectedIds = new Set(
+      Array.isArray(projectSelection)
+        ? projectSelection.map(String)
+        : []
+    );
 
-    // Finds the selected project by its visible project name.
-    const selectedProject =
-      projects.find(
-        (project) =>
-          project.project_name ===
-          projectSelection
-      );
-
-    // Returns either the selected project ID or an empty assignment.
-    return selectedProject
-      ? [selectedProject.id]
-      : [];
+    return projects
+      .filter((project) =>
+        selectedIds.has(String(project.id))
+      )
+      .map((project) => Number(project.id));
   };
-
 
   // ==========================================================
   // TEAM LEAD VALUE → ID
@@ -945,6 +1021,98 @@ function UserMasterPage({
     values
   ) => {
     try {
+
+      let breakPayload;
+
+      // Breaks are applicable only to active Indexers.
+
+      if (
+        values.role === "Indexer" &&
+        values.status !== "Inactive"
+      ) {
+
+        if (!breakReady) {
+          toast.error(
+            "Break configuration has not loaded."
+          );
+          return;
+        }
+
+        const configuredBreaks =
+          Array.isArray(values.breaks)
+            ? values.breaks
+            : [];
+
+        if (configuredBreaks.length > 20) {
+          toast.error("Maximum 20 breaks are allowed.");
+          return;
+        }
+
+        const usedNames = new Set();
+
+        const normalizedBreaks = [];
+
+        for (const item of configuredBreaks) {
+
+          const name = String(
+            item.breakName || ""
+          ).trim();
+
+          const duration = Number(
+            item.durationMinutes
+          );
+
+          if (!name || name.length > 100) {
+            toast.error(
+              "Please enter a valid name for every break."
+            );
+            return;
+          }
+
+          if (
+            !Number.isInteger(duration) ||
+            duration < 1 ||
+            duration > 480
+          ) {
+            toast.error(
+              "Break duration must be between 1 and 480 minutes."
+            );
+            return;
+          }
+
+          if (usedNames.has(name.toLowerCase())) {
+            toast.error(
+              "Duplicate break names are not allowed."
+            );
+            return;
+          }
+
+          usedNames.add(name.toLowerCase());
+
+          normalizedBreaks.push({
+            breakName: name,
+            durationMinutes: duration,
+          });
+        }
+
+        const previousBreaks =
+          (initialValues.breaks || []).map((item) => ({
+            breakName: item.breakName,
+            durationMinutes: Number(item.durationMinutes),
+          }));
+
+        // Send breaks when creating an Indexer,
+        // or when existing break settings have changed.
+
+        if (
+          !selectedUser ||
+          JSON.stringify(normalizedBreaks) !==
+          JSON.stringify(previousBreaks)
+        ) {
+          breakPayload = normalizedBreaks;
+        }
+      }
+
       // Converts the visible Role label into the normalized database role ID.
       const roleId =
         getRoleIdFromLabel(
@@ -1051,6 +1219,9 @@ function UserMasterPage({
               username: updatedUsername,
             }
             : {}),
+          ...(breakPayload !== undefined
+            ? { breaks: breakPayload }
+            : {}),
 
           // Preserve the existing user settings.
           departmentId,
@@ -1079,11 +1250,34 @@ function UserMasterPage({
          * from accidentally losing assignments when the single-select
          * UI cannot represent all of their current projects.
          */
-        if (values.projects) {
-          updateBody.projectIds =
-            getSelectedProjectIds(
-              values.projects
+        // Update assignments only when the selection changes.
+        if (Array.isArray(values.projects)) {
+          const newIds = getSelectedProjectIds(values.projects);
+
+          const previousIds = getSelectedProjectIds(
+            initialValues.projects
+          );
+
+          const selectionChanged =
+            newIds.length !== previousIds.length ||
+            newIds.some((id) => !previousIds.includes(id));
+
+          if (selectionChanged) {
+            const availableIds = new Set(
+              projects.map((project) => Number(project.id))
             );
+
+            // Preserve existing assignments that are not
+            // available in the active project dropdown.
+            const existingUnavailableIds =
+              (selectedUser.project_ids || [])
+                .map(Number)
+                .filter((id) => !availableIds.has(id));
+
+            updateBody.projectIds = [
+              ...new Set([...newIds, ...existingUnavailableIds]),
+            ];
+          }
         }
 
         // Sends the user update to the working PATCH endpoint.
@@ -1186,7 +1380,11 @@ function UserMasterPage({
         projectIds:
           getSelectedProjectIds(
             values.projects
+
           ),
+        ...(breakPayload !== undefined
+          ? { breaks: breakPayload }
+          : {}),
       };
 
       // Sends the new user to the working POST endpoint.
@@ -1214,6 +1412,9 @@ function UserMasterPage({
           : `User created successfully. Username: ${username}`
       );
     } catch (error) {
+      toast.error(
+        error.message || "Unable to save user details."
+      );
       console.error(
         "Save user error:",
         error
@@ -1334,13 +1535,54 @@ function UserMasterPage({
           : null}
       </CorePageShell>
 
+      <Dialog
+        open={open && !breakReady}
+        fullWidth
+        maxWidth="xs"
+      >
+        <DialogTitle>
+          Loading User Details
+        </DialogTitle>
+
+        <DialogContent>
+
+          <Typography
+            color={
+              breakLoad?.error
+                ? "error"
+                : "text.secondary"
+            }
+          >
+            {
+              breakLoad?.error ||
+              "Loading existing break configuration..."
+            }
+          </Typography>
+
+        </DialogContent>
+
+        <DialogActions>
+
+          <Button
+            onClick={() => {
+              setOpen(false);
+              setSelectedUser(null);
+              setBreakLoad(null);
+            }}
+          >
+            Cancel
+          </Button>
+
+        </DialogActions>
+      </Dialog>
       <CoreFormDialog
         // Controls whether the existing dialog is open.
-        open={open}
+        open={open && breakReady}
         // Closes the dialog and clears Edit mode.
         onClose={() => {
           setOpen(false);
           setSelectedUser(null);
+          setBreakLoad(null);
         }}
         // Keeps the original dialog title.
         title="User details"

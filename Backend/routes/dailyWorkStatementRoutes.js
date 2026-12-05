@@ -24,33 +24,26 @@ const {
 const router = express.Router();
 
 // ============================================================
-// INDEXER — GET OWN DAILY WORK STATEMENT
-//
-// Loads an existing workbook for the selected production date.
-// If no statement exists, frontend opens a blank workbook.
+// ALL EMPLOYEE ROLES — GET OWN DAILY WORK STATEMENT
+// Role permissions are validated inside the controller.
 // ============================================================
 
 router.get(
   "/my",
   authenticate,
-  allowRoles("indexer"),
   getMyStatement
 );
 
 // ============================================================
-// INDEXER — SAVE DRAFT OR SUBMIT STATEMENT
-//
-// Creates a new statement or updates an existing draft.
-// Submitted statements cannot be edited.
+// ALL EMPLOYEE ROLES — SAVE OWN DAILY WORK STATEMENT
+// Admin can save drafts but cannot submit statements.
 // ============================================================
 
 router.post(
   "/my",
   authenticate,
-  allowRoles("indexer"),
   saveMyStatement
 );
-
 // ============================================================
 // MANAGEMENT — DAILY WORK STATEMENT REPORTS
 //

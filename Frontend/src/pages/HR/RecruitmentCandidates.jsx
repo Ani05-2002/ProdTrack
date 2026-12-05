@@ -1279,13 +1279,23 @@ export default function RecruitmentCandidates({
                     border: "1px solid",
                     borderColor: "divider",
                     overflow: "hidden",
+
+                    width: {
+                        xs: "100%",
+                        md: "calc(100% + 32px)",
+                    },
+                    mx: {
+                        xs: 0,
+                        md: "-16px",
+                    },
+                    boxSizing: "border-box",
                 }}
             >
                 <Stack
                     direction="row"
                     alignItems="center"
-                    justifyContent="space-between"
-                    sx={{ p: 2 }}
+                    justifyContent="flex-start"
+                    sx={{ p: 2, gap: 1.5 }}
                 >
                     <Typography
                         variant="h6"
@@ -1444,16 +1454,6 @@ export default function RecruitmentCandidates({
                                                             variant="body2"
                                                         >
                                                             {candidate.candidate_name}
-                                                        </Typography>
-
-                                                        <Typography
-                                                            variant="caption"
-                                                            color="text.secondary"
-                                                            sx={{
-                                                                overflowWrap: "anywhere",
-                                                            }}
-                                                        >
-                                                            {candidate.application_ref}
                                                         </Typography>
                                                     </Box>
                                                 </Stack>

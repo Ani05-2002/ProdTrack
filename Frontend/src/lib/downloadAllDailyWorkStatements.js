@@ -632,6 +632,81 @@ function appendEmployeeWorkbook(
 }
 
 
+
+// ============================================================
+// EMPLOYEE ROLE-WISE EXCEL HEADER COLORS
+// ============================================================
+
+function getRoleHeaderStyle(roleCode, roleName) {
+  const role = String(roleCode || roleName || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "");
+
+  switch (role) {
+    case "indexer":
+      return {
+        label: "Indexer",
+        background: "FFC62828",
+        textColor: "FFFFFFFF",
+      };
+
+    case "lead":
+    case "teamlead":
+    case "teamleader":
+      return {
+        label: "Team Leader",
+        background: "FFFBC02D",
+        textColor: "FF000000",
+      };
+
+    case "assistantmanager":
+      return {
+        label: "Assistant Manager",
+        background: "FF81D4FA",
+        textColor: "FF000000",
+      };
+
+    case "manager":
+    case "core":
+    case "coreteam":
+      return {
+        label: "Manager",
+        background: "FF81D4FA",
+        textColor: "FF000000",
+      };
+
+    case "operationsmanager":
+      return {
+        label: "Operations Manager",
+        background: "FF81D4FA",
+        textColor: "FF000000",
+      };
+
+    case "hr":
+      return {
+        label: "HR",
+        background: "FF7E57C2",
+        textColor: "FFFFFFFF",
+      };
+
+    case "admin":
+    case "administrator":
+      return {
+        label: "Administrator",
+        background: "FF167344",
+        textColor: "FFFFFFFF",
+      };
+
+    default:
+      return {
+        label: roleName || roleCode || "Unknown Role",
+        background: "FF64748B",
+        textColor: "FFFFFFFF",
+      };
+  }
+}
+
 function addAllStatementsSheet(
   book,
   snapshots,
@@ -660,7 +735,7 @@ function addAllStatementsSheet(
   const title = combined.getCell("A1");
 
   title.value =
-    "PRODTRACK - ALL INDEXER DAILY WORK STATEMENTS";
+    "PRODTRACK - ALL EMPLOYEE DAILY WORK STATEMENTS";
 
   title.font = {
     bold: true,
@@ -680,7 +755,7 @@ function addAllStatementsSheet(
     `Production Date: ${productionDate}`;
 
   combined.getCell("D2").value =
-    `Submitted Indexers: ${snapshots.length}`;
+    `Submitted Employees: ${snapshots.length}`;
 
   let nextRow = 4;
   let included = 0;
@@ -715,30 +790,55 @@ function addAllStatementsSheet(
 
     // Employee heading
 
+
+    // Employee heading with role-wise background color.
+
+    const roleStyle = getRoleHeaderStyle(
+      statement.roleCode,
+      statement.roleName
+    );
+
     combined.mergeCells(nextRow, 1, nextRow, 8);
 
     const heading = combined.getCell(nextRow, 1);
 
-    heading.value = `EMPLOYEE: ${name}`;
+    // Display employee name and role.
+    heading.value =
+      `EMPLOYEE: ${name} | ROLE: ${roleStyle.label}`;
 
+    // Role-wise text color.
     heading.font = {
       bold: true,
       size: 13,
-      color: { argb: "FFFFFFFF" },
+      color: {
+        argb: roleStyle.textColor,
+      },
     };
 
+    // Role-wise background color.
     heading.fill = {
       type: "pattern",
       pattern: "solid",
-      fgColor: { argb: "FF167344" },
+      fgColor: {
+        argb: roleStyle.background,
+      },
+    };
+
+    heading.alignment = {
+      vertical: "middle",
+      horizontal: "left",
     };
 
     combined.getRow(nextRow).height = 23;
 
+
     nextRow++;
 
+    // Show shift information only for Indexers.
     combined.getCell(nextRow, 1).value =
-      `Shift: ${statement.shiftName || "Not Assigned"} | Date: ${productionDate}`;
+      roleStyle.label === "Indexer"
+        ? `Shift: ${statement.shiftName || "Not Assigned"} | Date: ${productionDate}`
+        : `Date: ${productionDate}`;
 
     nextRow += 2;
 
@@ -1002,6 +1102,14 @@ export async function downloadAllDailyWorkStatements({
         employeeName:
           response.statement.employeeName ||
           row.employeeName,
+
+        roleCode:
+          row.roleCode ||
+          response.statement.roleCode,
+
+        roleName:
+          row.roleName ||
+          response.statement.roleName,
       };
 
 
@@ -1051,7 +1159,7 @@ export async function downloadAllDailyWorkStatements({
 
   if (combinedEmployees !== submitted.length) {
     throw new Error(
-      "Not all Indexer statements were included."
+      "Not all employee statements were included."
     );
   }
 
@@ -1091,7 +1199,7 @@ export async function downloadAllDailyWorkStatements({
     link.href = url;
 
     link.download =
-      `ProdTrack_All_Indexer_Statements_${productionDate}.xlsx`;
+      `ProdTrack_All_Employee_Statements_${productionDate}.xlsx`;
 
     document.body.appendChild(link);
 
@@ -1110,4 +1218,100 @@ export async function downloadAllDailyWorkStatements({
     employees: submitted.length,
     worksheets: book.worksheets.length,
   };
+}
+
+// ============================================================
+// EXPORT ADMIN'S OWN DAILY WORK STATEMENT
+// ============================================================
+
+export async function downloadOwnDailyWorkStatement({
+  workbookData,
+  employeeName,
+  productionDate,
+}) {
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(productionDate)
+  ) {
+    throw new Error("Invalid production date.");
+  }
+
+  const book = new ExcelJS.Workbook();
+
+  book.creator = "ProdTrack";
+  book.created = new Date();
+
+  book.calcProperties.fullCalcOnLoad = true;
+
+  const statement = {
+    workbookData,
+    employeeName: employeeName || "Administrator",
+    productionDate,
+  };
+
+  // Create formatted report.
+  addAllStatementsSheet(
+    book,
+    [statement],
+    productionDate
+  );
+
+  const formattedSheet =
+    book.getWorksheet("All Statements");
+
+  formattedSheet.name = "Daily Work Statement";
+
+  // Main report heading.
+  formattedSheet.getCell("A1").value =
+    "PRODTRACK - ADMIN DAILY WORK STATEMENT";
+
+  // Administrator role.
+  formattedSheet.getCell("D2").value =
+    "Role: Administrator";
+
+  // Remove shift information from Admin export.
+  formattedSheet.getCell("A5").value =
+    `Date: ${productionDate}`;
+
+  // Keep original worksheet as a separate tab.
+  appendEmployeeWorkbook(
+    book,
+    statement,
+    new Set(["daily work statement"])
+  );
+
+  // Generate Excel file.
+  const contents = await book.xlsx.writeBuffer();
+
+  const blob = new Blob([contents], {
+    type: XLSX_MIME,
+  });
+
+  const url = URL.createObjectURL(blob);
+
+  const safeName = String(
+    employeeName || "Administrator"
+  )
+    .replace(/[^a-zA-Z0-9_-]+/g, "_")
+    .slice(0, 80);
+
+  try {
+    const link = document.createElement("a");
+
+    link.href = url;
+
+    link.download =
+      `Daily_Work_Statement_${safeName}_${productionDate}.xlsx`;
+
+    document.body.appendChild(link);
+
+    link.click();
+
+    link.remove();
+
+  } finally {
+    setTimeout(
+      () => URL.revokeObjectURL(url),
+      60000
+    );
+  }
 }

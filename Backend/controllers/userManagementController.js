@@ -4,6 +4,9 @@ const bcrypt = require("bcryptjs");
 const {
   sendPasswordEmail,
 } = require("../utils/mailer");
+const {
+  saveBreaksForUser,
+} = require("./workTimeController");
 
 // ============================================================
 // SHIFT MANAGEMENT
@@ -788,6 +791,16 @@ const createUser = async (req, res) => {
     );
 
 
+    // Save break configuration for the newly created Indexer.
+
+    if (req.body.breaks !== undefined) {
+      await saveBreaksForUser(
+        connection,
+        req,
+        userId,
+        req.body.breaks
+      );
+    }
     await connection.commit();
 
     // let emailSent = false;
@@ -887,6 +900,12 @@ const createUser = async (req, res) => {
   } catch (error) {
     if (connection) {
       await connection.rollback();
+    }
+    if (error.httpStatus) {
+      return res.status(error.httpStatus).json({
+        success: false,
+        message: error.message,
+      });
     }
 
     console.error("Create User Error:", error);
@@ -1377,7 +1396,16 @@ const updateUser = async (req, res) => {
         );
       }
     }
+    // Update break configuration only when supplied.
 
+    if (req.body.breaks !== undefined) {
+      await saveBreaksForUser(
+        connection,
+        req,
+        userId,
+        req.body.breaks
+      );
+    }
 
     await connection.commit();
 
@@ -1391,7 +1419,12 @@ const updateUser = async (req, res) => {
     if (connection) {
       await connection.rollback();
     }
-
+    if (error.httpStatus) {
+      return res.status(error.httpStatus).json({
+        success: false,
+        message: error.message,
+      });
+    }
     console.error("Update User Error:", error);
 
     return res.status(500).json({

@@ -459,8 +459,7 @@ export default function DailyWorkStatementReports({
           mb: 2.5,
         }}
       >
-        View complete daily workbooks submitted
-        by Indexers.
+        View complete daily workbooks submitted by employees.
       </Typography>
 
       {/* SUMMARY CARDS */}
@@ -479,12 +478,8 @@ export default function DailyWorkStatementReports({
         }}
       >
         {[
-          [
-            "Total Indexers",
-            summary?.total,
-            "#10243e",
-          ],
 
+          ["Total Employees", summary?.total, "#10243e"],
           [
             "Submitted",
             summary?.submitted,
@@ -675,13 +670,7 @@ export default function DailyWorkStatementReports({
                     bgcolor: "#f1f5f9",
                   }}
                 >
-                  {[
-                    "Employee Name",
-                    "Production Date",
-                    "Shift",
-                    "Status",
-                    "Action",
-                  ].map((label) => (
+                  {["Employee Name", "Role", "Production Date", "Shift", "Status", "Action"].map((label) => (
                     <TableCell
                       key={label}
                       sx={{
@@ -712,6 +701,9 @@ export default function DailyWorkStatementReports({
                       sx={{ fontWeight: 600 }}
                     >
                       {row.employeeName}
+                    </TableCell>
+                    <TableCell>
+                      {row.roleName || row.roleCode || "—"}
                     </TableCell>
 
                     <TableCell>
@@ -779,7 +771,7 @@ export default function DailyWorkStatementReports({
                 {!rows.length && (
                   <TableRow>
                     <TableCell
-                      colSpan={5}
+                      colSpan={6}
                       align="center"
                       sx={{ py: 3 }}
                     >

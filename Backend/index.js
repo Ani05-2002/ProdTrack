@@ -97,10 +97,15 @@ const adminDashboardRoutes = require("./routes/administrator/dashboardRoutes");
 const searchRoutes = require("./routes/searchRoutes");
 const hrRoutes = require("./routes/HR/hrRoutes");
 const recruitmentRoutes = require("./routes/recruitmentRoutes");
+const workTimeRoutes = require("./routes/workTimeRoutes");
 const publicRecruitmentRoutes = require("./routes/publicRecruitmentRoutes");
 const {
   startRecruitmentCleanupJobs,
 } = require("./Jobs/recruitmentCleanupJob");
+
+const {
+  startWorkBreakNotificationJob,
+} = require("./Jobs/workBreakNotificationJob");
 
 
 app.set("trust proxy", 1);
@@ -254,6 +259,7 @@ app.use("/api/admin", adminDashboardRoutes);
 app.use("/api/search", searchRoutes);
 app.use("/api/hr", hrRoutes);
 app.use("/api/recruitment", recruitmentRoutes);
+app.use("/api/work-time", workTimeRoutes);
 app.use("/api/public/recruitment", publicRecruitmentRoutes);
 // UPDATED: Automatic locking scheduler
 // Indexer entries must be reviewed before they can be locked.
@@ -458,6 +464,7 @@ const onListening = () => {
   // ======================================================
 
   startRecruitmentCleanupJobs();
+  startWorkBreakNotificationJob();
 };
 
 const bindServer = () =>

@@ -513,6 +513,7 @@ export default function CandidateDetailsDialog({
                     direction="row"
                     alignItems="center"
                     justifyContent="space-between"
+
                 >
                     <Stack
                         direction="row"
@@ -525,6 +526,7 @@ export default function CandidateDetailsDialog({
                             component="span"
                             variant="h6"
                             fontWeight={700}
+
                         >
                             Candidate Details
                         </Typography>
@@ -533,6 +535,12 @@ export default function CandidateDetailsDialog({
                     <IconButton
                         onClick={onClose}
                         aria-label="Close candidate details"
+                        sx={{
+                            position: "absolute",
+                            right: 16,
+                            top: 12,
+                            color: "#64748b",
+                        }}
                     >
                         <CloseRoundedIcon />
                     </IconButton>

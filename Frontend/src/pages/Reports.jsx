@@ -16,6 +16,7 @@ import {
 import apiRequest from "../lib/api.js";
 import { Tabs, Tab } from "@mui/material";
 import DailyWorkStatementReports from "../components/DailyWorkStatementReports.jsx";
+import WorkBreakReports from "../components/WorkBreakReports.jsx";
 import ExcelJS from "exceljs";
 import { useToast } from "../components/ToastProvider.jsx";
 import { jsPDF } from "jspdf";
@@ -350,6 +351,11 @@ const getLocalDateInputValue = () => {
 // REPORTS TAB NAVIGATION
 // ============================================================
 
+
+// ============================================================
+// REPORTS TAB NAVIGATION
+// ============================================================
+
 export default function Reports(props) {
 
   const [activeTab, setActiveTab] = useState(
@@ -358,6 +364,7 @@ export default function Reports(props) {
       : "existing"
   );
 
+  // Existing management report permissions.
 
   const canViewStatements = [
     "teamLead",
@@ -365,33 +372,59 @@ export default function Reports(props) {
     "administrator",
   ].includes(props.roleKey);
 
-  // Other roles retain their existing Reports page.
+  // Work and Break Report permissions.
 
+  const canViewWorkBreakReports = [
+    "teamLead",
+    "coreTeam",
+    "administrator",
+    "hr",
+  ].includes(props.roleKey);
+
+  // Open Daily Work Statements from Global Search.
+
+  useEffect(() => {
+
+    const navigation = props.navigationData;
+
+    if (
+      canViewStatements &&
+      navigation?.source === "global-search" &&
+      navigation?.reportTab === "statements" &&
+      navigation?.resultType === "statement"
+    ) {
+
+      setActiveTab("statements");
+    }
+
+  }, [props.navigationData, canViewStatements]);
+
+  // HR can access Work & Break Reports
+  // without accessing other production reports.
+
+  if (props.roleKey === "hr") {
+
+    return <WorkBreakReports />;
+  }
+
+  // Indexer retains the original Reports page.
 
   if (!canViewStatements) {
-
-    useEffect(() => {
-      const navigation = props.navigationData;
-
-      if (
-        navigation?.source === "global-search" &&
-        navigation?.reportTab === "statements" &&
-        navigation?.resultType === "statement"
-      ) {
-        setActiveTab("statements");
-      }
-    }, [props.navigationData]);
 
     return <ExistingReports {...props} />;
   }
 
   return (
+
     <Box
       sx={{
         width: "100%",
         minWidth: 0,
       }}
     >
+
+      {/* REPORT TABS */}
+
       <Tabs
         value={activeTab}
 
@@ -416,6 +449,7 @@ export default function Reports(props) {
           },
         }}
       >
+
         <Tab
           label="Existing Reports"
           value="existing"
@@ -425,24 +459,47 @@ export default function Reports(props) {
           label="Daily Work Statements"
           value="statements"
         />
+
+        {canViewWorkBreakReports && (
+
+          <Tab
+            label="Work & Break Reports"
+            value="workBreak"
+          />
+
+        )}
+
       </Tabs>
+
+      {/* REPORT CONTENT */}
 
       {activeTab === "statements" ? (
 
         <DailyWorkStatementReports
+
           searchTarget={
             props.navigationData?.reportTab === "statements"
               ? props.navigationData
               : null
           }
+
         />
 
+      ) : activeTab === "workBreak" &&
+        canViewWorkBreakReports ? (
+
+        <WorkBreakReports />
+
       ) : (
+
         <ExistingReports {...props} />
+
       )}
+
     </Box>
   );
 }
+
 
 // ============================================================
 // EXISTING REPORTS FUNCTIONALITY

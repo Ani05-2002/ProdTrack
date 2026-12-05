@@ -26,6 +26,9 @@ import apiRequest from "../lib/api.js";
 
 import { useToast } from "../components/ToastProvider.jsx";
 import { useConfirm } from "../components/ConfirmDialog.jsx";
+import DownloadRoundedIcon from "@mui/icons-material/DownloadRounded";
+
+import { downloadOwnDailyWorkStatement, } from "../lib/downloadAllDailyWorkStatements.js";
 
 
 
@@ -98,6 +101,12 @@ export default function DailyWorkStatement() {
   const [saving, setSaving] =
     useState(false);
 
+  const [canSubmit, setCanSubmit] =
+    useState(false);
+
+  const [canExport, setCanExport] =
+    useState(false);
+
   const [loadError, setLoadError] =
     useState("");
 
@@ -132,6 +141,9 @@ export default function DailyWorkStatement() {
       setEmployeeName("");
       setShiftName("");
 
+      setCanSubmit(false);
+      setCanExport(false);
+
       try {
         const data = await apiRequest(
           `/daily-work-statements/my?date=${encodeURIComponent(
@@ -147,6 +159,8 @@ export default function DailyWorkStatement() {
         }
 
         if (cancelled) return;
+        setCanSubmit(data.canSubmit === true);
+        setCanExport(data.canExport === true);
 
         setEmployeeName(
           data.employeeName || ""
@@ -244,6 +258,9 @@ export default function DailyWorkStatement() {
   // ==========================================================
 
   const saveStatement = async (status) => {
+    if (status === "submitted" && !canSubmit) {
+      return;
+    }
     if (
       actionRef.current ||
       loading ||
@@ -270,7 +287,7 @@ export default function DailyWorkStatement() {
           title: "Submit Daily Work Statement?",
 
           message:
-            "Your complete daily statement will be available to your Team Lead, Manager and Administrator in Reports. You cannot edit it after submission.",
+            "Your complete daily statement will be available to authorized management users. You cannot edit it after submission.",
 
           confirmLabel: "Submit Statement",
         });
@@ -344,6 +361,64 @@ export default function DailyWorkStatement() {
       setSaving(false);
     }
   };
+
+  // ============================================================
+  // EXPORT OWN DAILY WORK STATEMENT — ADMIN
+  // ============================================================
+
+  const handleExportStatement = async () => {
+    if (
+      !canExport ||
+      actionRef.current ||
+      loading ||
+      loadError
+    ) {
+      return;
+    }
+
+    actionRef.current = true;
+
+    setSaving(true);
+    setActionError("");
+
+    try {
+      if (!spreadsheetRef.current?.isReady()) {
+        throw new Error(
+          "Spreadsheet is not ready."
+        );
+      }
+
+      // Get the current worksheet, including unsaved changes.
+      const workbookData =
+        await spreadsheetRef.current.getWorkbookData();
+
+      // Generate and download Excel.
+      await downloadOwnDailyWorkStatement({
+        workbookData,
+        employeeName,
+        productionDate,
+      });
+
+      toast.success(
+        "Daily work statement exported successfully."
+      );
+
+    } catch (error) {
+      const message =
+        error.message ||
+        "Unable to export daily work statement.";
+
+      setActionError(message);
+
+      toast.error(message);
+
+    } finally {
+      actionRef.current = false;
+
+      setSaving(false);
+    }
+  };
+
   // ==========================================================
   // PAGE UI
   // ==========================================================
@@ -358,30 +433,145 @@ export default function DailyWorkStatement() {
     >
       {ConfirmElement}
 
+
       {/* PAGE HEADER */}
 
-      <Box sx={{ mb: 3 }}>
-        <Typography
-          sx={{
-            fontSize: 26,
-            fontWeight: 800,
-            color: "#10243e",
-          }}
-        >
-          Daily Work Statement
-        </Typography>
+      <Box
+        sx={{
+          mb: 3,
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 2,
+        }}
+      >
+        {/* PAGE TITLE */}
 
-        <Typography
-          sx={{
-            fontSize: 13,
-            color: "#64748b",
-            mt: 0.5,
-          }}
-        >
-          Prepare and submit your complete daily
-          work statement.
-        </Typography>
+        <Box>
+          <Typography
+            sx={{
+              fontSize: 26,
+              fontWeight: 800,
+              color: "#10243e",
+            }}
+          >
+            Daily Work Statement
+          </Typography>
+
+          <Typography
+            sx={{
+              fontSize: 13,
+              color: "#64748b",
+              mt: 0.5,
+            }}
+          >
+            {canExport
+              ? "Prepare and export your complete daily work statement."
+              : "Prepare and submit your complete daily work statement."}
+          </Typography>
+        </Box>
+
+
+        {/* TOP RIGHT ACTION BUTTONS */}
+
+        {!loading && !loadError && !isSubmitted && (
+          <Box
+            sx={{
+              display: "flex",
+              justifyContent: "flex-end",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 1.5,
+              ml: "auto",
+            }}
+          >
+            {/* SAVE DRAFT — ALL ROLES */}
+
+            <Button
+              variant="outlined"
+              startIcon={<SaveRoundedIcon />}
+              disabled={saving}
+              onClick={() => saveStatement("draft")}
+              sx={{
+                ...buttonSx,
+                borderColor: "#3169e8",
+                color: "#3169e8",
+              }}
+            >
+              Save Draft
+            </Button>
+
+            {/* SUBMIT — ALL ROLES EXCEPT ADMIN */}
+
+            {canSubmit && (
+              <Button
+                variant="contained"
+                startIcon={
+                  saving ? (
+                    <CircularProgress
+                      size={16}
+                      color="inherit"
+                    />
+                  ) : (
+                    <SendRoundedIcon />
+                  )
+                }
+                disabled={saving}
+                onClick={() => saveStatement("submitted")}
+                sx={{
+                  ...buttonSx,
+                  bgcolor: "#3169e8",
+                  boxShadow:
+                    "0 4px 12px rgba(49,105,232,0.25)",
+                  "&:hover": {
+                    bgcolor: "#2458cb",
+                  },
+                }}
+              >
+                {saving
+                  ? "Please Wait..."
+                  : "Submit Statement"}
+              </Button>
+            )}
+
+            {/* EXPORT EXCEL — ADMIN ONLY */}
+
+            {canExport && (
+              <Button
+                variant="contained"
+                startIcon={
+                  saving ? (
+                    <CircularProgress
+                      size={16}
+                      color="inherit"
+                    />
+                  ) : (
+                    <DownloadRoundedIcon />
+                  )
+                }
+                disabled={saving}
+                onClick={handleExportStatement}
+                sx={{
+                  ...buttonSx,
+                  bgcolor: "#15803d",
+                  boxShadow:
+                    "0 4px 12px rgba(21,128,61,0.25)",
+                  "&:hover": {
+                    bgcolor: "#166534",
+                  },
+                }}
+              >
+                {saving
+                  ? "Please Wait..."
+                  : "Export Excel"}
+              </Button>
+            )}
+          </Box>
+        )}
+
       </Box>
+
 
       {/* EMPLOYEE DETAILS */}
 
@@ -747,84 +937,6 @@ export default function DailyWorkStatement() {
             )}
           </Box>
         ) : null}
-
-        {/* ACTION BUTTONS */}
-
-        {!loading &&
-          !loadError &&
-          !isSubmitted && (
-            <Box
-              sx={{
-                display: "flex",
-                justifyContent: "flex-end",
-                alignItems: "center",
-                flexWrap: "wrap",
-                gap: 1.5,
-                mt: 2.5,
-              }}
-            >
-              <Button
-                variant="outlined"
-
-                startIcon={<SaveRoundedIcon />}
-
-                disabled={saving}
-
-                onClick={() =>
-                  saveStatement("draft")
-                }
-
-                sx={{
-                  ...buttonSx,
-
-                  borderColor: "#3169e8",
-
-                  color: "#3169e8",
-                }}
-              >
-                Save Draft
-              </Button>
-
-              <Button
-                variant="contained"
-
-                startIcon={
-                  saving
-                    ? (
-                      <CircularProgress
-                        size={16}
-                        color="inherit"
-                      />
-                    )
-                    : <SendRoundedIcon />
-                }
-
-                disabled={saving}
-
-                onClick={() =>
-                  saveStatement("submitted")
-                }
-
-                sx={{
-                  ...buttonSx,
-
-                  bgcolor: "#3169e8",
-
-                  boxShadow:
-                    "0 4px 12px rgba(49,105,232,0.25)",
-
-                  "&:hover": {
-                    bgcolor: "#2458cb",
-                  },
-                }}
-              >
-                {saving
-                  ? "Please Wait..."
-                  : "Submit Statement"}
-              </Button>
-            </Box>
-          )}
-
         {!loading &&
           !loadError &&
           !isSubmitted && (

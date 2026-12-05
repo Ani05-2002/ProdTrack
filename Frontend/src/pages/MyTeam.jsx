@@ -14,6 +14,7 @@ import {
 import { useEffect, useState } from "react";
 import apiRequest from "../lib/api.js";
 import { useToast } from "../components/ToastProvider.jsx";
+import ManageEmployeeBreaks from "../components/ManageEmployeeBreaks.jsx";
 
 // ─── Design tokens — databin.in/kavya ────────────────────────────────────────
 const FONT =
@@ -295,25 +296,45 @@ export default function MyTeam({
           My team
         </Typography>
 
-        <Button
-          variant="contained"
-          onClick={() => onNavigate?.("reports")}
+        <Box
           sx={{
-            fontFamily: FONT,
-            fontSize: 13,
-            fontWeight: 600,
-            px: 2,
-            py: 0.875,
-            borderRadius: "8px",
-            textTransform: "none",
-            bgcolor: "#2f6df0",
-            color: "#fff",
-            boxShadow: "none",
-            "&:hover": { bgcolor: "#1f57c9", boxShadow: "none" },
+            display: "flex",
+            alignItems: "center",
+            gap: 1.5,
+            flexWrap: "wrap",
           }}
         >
-          Team report
-        </Button>
+
+          {/* CONFIGURE BREAKS BUTTON */}
+
+          <ManageEmployeeBreaks />
+
+          {/* EXISTING TEAM REPORT BUTTON */}
+
+          <Button
+            variant="contained"
+            onClick={() => onNavigate?.("reports")}
+            sx={{
+              fontFamily: FONT,
+              fontSize: 13,
+              fontWeight: 600,
+              px: 2,
+              py: 0.875,
+              borderRadius: "8px",
+              textTransform: "none",
+              bgcolor: "#2f6df0",
+              color: "#fff",
+              boxShadow: "none",
+              "&:hover": {
+                bgcolor: "#1f57c9",
+                boxShadow: "none",
+              },
+            }}
+          >
+            Team report
+          </Button>
+
+        </Box>
       </Box>
 
       {/* DESCRIPTION */}

@@ -20,6 +20,7 @@ import Chip from "@mui/material/Chip";
 import TextField from "@mui/material/TextField";
 import ExcelJS from "exceljs";
 import FileDownloadRoundedIcon from "@mui/icons-material/FileDownloadRounded";
+import ManageEmployeeBreaks from "../../components/ManageEmployeeBreaks.jsx";
 
 
 
@@ -391,7 +392,14 @@ export default function OurTeam() {
                         Our Team
                     </Typography>
 
-                    <Box sx={{ display: "flex", gap: 2, alignItems: "center" }}>
+                    <Box
+                        sx={{
+                            display: "flex",
+                            gap: 2,
+                            alignItems: "center",
+                            flexWrap: "wrap",
+                        }}
+                    >
 
                         <TextField
                             label="Attendance Date"
@@ -416,6 +424,9 @@ export default function OurTeam() {
                             onChange={(event) => setSearch(event.target.value)}
                         />
 
+                        {/* CONFIGURE EMPLOYEE BREAKS */}
+
+                        <ManageEmployeeBreaks />
                         {/* Refresh the employee list. */}
                         <Button
                             onClick={loadEmployees}

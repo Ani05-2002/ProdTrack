@@ -2,7 +2,10 @@
 const db = require("../config/db");
 
 const {
+  ROLE_CODE_SQL,
   INDEXER_ROLE_SQL,
+  TEAM_LEAD_ROLE_SQL,
+  CORE_TEAM_ROLE_SQL,
   normalizeRoleCode,
 } = require("../utils/roleSql");
 
@@ -164,11 +167,39 @@ const getActor = async (
 
 // Only Indexers can create and edit daily statements.
 
-const requireIndexer = (actor) => {
-  if (actor.role !== "indexer") {
+// ============================================================
+// PERSONAL DAILY WORK STATEMENT PERMISSIONS
+// ============================================================
+
+const WORK_STATEMENT_ROLES = [
+  "indexer",
+  "lead",
+  "core",
+  "hr",
+  "admin",
+];
+
+// All supported employee roles can manage their own worksheet.
+
+const requireStatementUser = (actor) => {
+  if (!WORK_STATEMENT_ROLES.includes(actor.role)) {
     fail(
       403,
-      "Only Indexers can manage their statements."
+      "You cannot access the Daily Work Statement."
+    );
+  }
+};
+
+// Admin can save drafts but cannot submit personal statements.
+
+const requireStatementSubmission = (actor, status) => {
+  if (
+    actor.role === "admin" &&
+    status === "submitted"
+  ) {
+    fail(
+      403,
+      "Administrators can save and export their own worksheets but cannot submit them."
     );
   }
 };
@@ -184,19 +215,37 @@ const requireManagement = (actor) => {
 };
 
 // ============================================================
+// DAILY WORK STATEMENT REPORT ROLE CONDITIONS
+// ============================================================
+
+const getReportRoleCondition = (actor) => {
+  // Admin can view statements from all submitting roles.
+  if (actor.role === "admin") {
+    return `(
+      ${INDEXER_ROLE_SQL}
+      OR ${TEAM_LEAD_ROLE_SQL}
+      OR ${CORE_TEAM_ROLE_SQL}
+      OR ${ROLE_CODE_SQL} = 'hr'
+    )`;
+  }
+
+  // Preserve existing Team Lead and Manager access.
+  return INDEXER_ROLE_SQL;
+};
+// ============================================================
 // FORMAT SAVED WORKBOOK
 // ============================================================
 
 const parseStatement = (row) =>
   row
     ? {
-        ...row,
+      ...row,
 
-        workbookData:
-          typeof row.workbookData === "string"
-            ? JSON.parse(row.workbookData)
-            : row.workbookData,
-      }
+      workbookData:
+        typeof row.workbookData === "string"
+          ? JSON.parse(row.workbookData)
+          : row.workbookData,
+    }
     : null;
 
 const statementColumns = `
@@ -228,7 +277,7 @@ const getMyStatement = async (req, res) => {
   try {
     const actor = await getActor(req);
 
-    requireIndexer(actor);
+    requireStatementUser(actor);
 
     const date = validateDate(
       req.query.date || todayIST()
@@ -266,6 +315,11 @@ const getMyStatement = async (req, res) => {
       success: true,
 
       employeeName: actor.full_name,
+
+      // Personal worksheet permissions for frontend.
+      canSubmit: actor.role !== "admin",
+
+      canExport: actor.role === "admin",
 
       productionDate: date,
 
@@ -333,14 +387,17 @@ const saveMyStatement = async (req, res) => {
     inTransaction = true;
 
     // Lock the employee row to prevent overlapping saves.
-
     const actor = await getActor(
       req,
       connection,
       true
     );
 
-    requireIndexer(actor);
+    // Verify personal worksheet access.
+    requireStatementUser(actor);
+
+    // Prevent Admin from submitting personal worksheets.
+    requireStatementSubmission(actor, status);
 
     // Check whether a statement already exists for this date.
 
@@ -508,6 +565,8 @@ const getStatementReports = async (req, res) => {
     const actor = await getActor(req);
 
     requireManagement(actor);
+    const reportRoleCondition =
+      getReportRoleCondition(actor);
 
     const date = validateDate(
       req.query.date || todayIST()
@@ -535,6 +594,8 @@ const getStatementReports = async (req, res) => {
         u.user_id AS userId,
 
         u.full_name AS employeeName,
+        r.code AS roleCode,
+        r.name AS roleName,
 
         CAST(
           s.statement_id AS CHAR
@@ -570,7 +631,7 @@ const getStatementReports = async (req, res) => {
       LEFT JOIN shift_master currentShift
         ON currentShift.shift_id = u.shift_id
 
-      WHERE ${INDEXER_ROLE_SQL}
+     WHERE ${reportRoleCondition}
 
         AND (
           u.status = 'active'
@@ -630,6 +691,8 @@ const getSubmittedStatement = async (req, res) => {
     const actor = await getActor(req);
 
     requireManagement(actor);
+    const reportRoleCondition =
+      getReportRoleCondition(actor);
 
     const id = String(req.params.id || "");
 
@@ -680,7 +743,7 @@ const getSubmittedStatement = async (req, res) => {
 
         AND s.status = 'submitted'
 
-        AND ${INDEXER_ROLE_SQL}
+        AND ${reportRoleCondition}
 
         ${teamCondition}
       `,

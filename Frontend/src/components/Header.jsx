@@ -13,6 +13,7 @@ import Button from "@mui/material/Button";
 import SearchIcon from "@mui/icons-material/Search";
 import NotificationsRoundedIcon from "@mui/icons-material/NotificationsRounded";
 import HelpOutlineRoundedIcon from "@mui/icons-material/HelpOutlineRounded";
+import IndexerWorkTimer from "./IndexerWorkTimer.jsx";
 
 
 const GLOBAL_SEARCH_GROUPS = [
@@ -125,62 +126,99 @@ export default function Header({
   // LOAD NOTIFICATION COUNT
   // =========================================================
 
-  useEffect(() => {
-    // Loads unread notifications for supported roles.
-    const loadNotificationCount = async () => {
-      // Normalizes the role name for comparison.
-      const normalizedRole = String(role || "")
-        .replace(/\s+/g, "")
-        .toLowerCase();
 
-      // Stops the request for unsupported roles.
-      if (
-        ![
-          "indexer",
-          "teamlead",
-          "coreteam",
-          "administrator",
-        ].includes(normalizedRole)
-      ) {
-        return;
-      }
+  useEffect(() => {
+
+    let active = true;
+
+    let loading = false;
+
+    const loadNotificationCount = async () => {
+
+      if (!active || loading) return;
+
+      loading = true;
 
       try {
-        // Calls the existing notifications API.
+
         const data = await apiRequest(
           "/notifications/my"
         );
 
-        // Stores the returned unread count.
+        if (!active) return;
+
         setLiveNotificationCount(
           Number(data.unreadCount || 0)
         );
+
       } catch (error) {
-        // Logs notification count errors.
-        console.error(
-          "Header notification count error:",
-          error
-        );
+
+        if (active) {
+
+          console.error(
+            "Header notification count error:",
+            error
+          );
+        }
+
+      } finally {
+
+        loading = false;
       }
     };
 
-    // Loads notification count when Header mounts.
+    // Load notifications immediately.
+
     loadNotificationCount();
 
-    // Reloads notification count when another component updates notifications.
+    // Refresh every 30 seconds.
+
+    const notificationInterval = setInterval(
+      loadNotificationCount,
+      30000
+    );
+
+    // Refresh when an existing component
+    // updates notification records.
+
     window.addEventListener(
       "prodtrack-notifications-updated",
       loadNotificationCount
     );
 
-    // Removes the notification event listener when Header unmounts.
+    // Refresh when the user returns to the tab.
+
+    const handleVisibility = () => {
+
+      if (document.visibilityState === "visible") {
+        loadNotificationCount();
+      }
+    };
+
+    document.addEventListener(
+      "visibilitychange",
+      handleVisibility
+    );
+
     return () => {
+
+      active = false;
+
+      clearInterval(notificationInterval);
+
       window.removeEventListener(
         "prodtrack-notifications-updated",
         loadNotificationCount
       );
+
+      document.removeEventListener(
+        "visibilitychange",
+        handleVisibility
+      );
     };
-  }, [role]);
+
+  }, [role, userName]);
+
 
   // =========================================================
   // GLOBAL BASIC SEARCH
@@ -669,6 +707,12 @@ export default function Header({
               }}
             />
           </IconButton>
+
+          {/* INDEXER WORK TIMER */}
+
+          {isIndexer && <IndexerWorkTimer key={userName} />}
+
+          {/* NOTIFICATIONS */}
 
           {/* NOTIFICATIONS */}
 
