@@ -126,7 +126,12 @@ const getActor = async (req) => {
             u.full_name,
             u.team_lead_id,
             u.status,
-            r.code AS role_code
+            CASE LOWER(TRIM(r.code))
+    WHEN 'administrator' THEN 'admin'
+    WHEN 'team_lead' THEN 'lead'
+    WHEN 'teamlead' THEN 'lead'
+    ELSE LOWER(TRIM(r.code))
+END AS role_code
 
         FROM users u
 
@@ -485,7 +490,11 @@ const uploadDocument = async (req, res) => {
             SELECT
 
                 u.user_id,
-                r.code,
+                CASE LOWER(TRIM(r.code))
+                WHEN 'team_lead' THEN 'lead'
+                WHEN 'teamlead' THEN 'lead'
+                ELSE LOWER(TRIM(r.code))
+                END,
                 u.emp_code,
                 u.full_name,
                 ?,
@@ -514,12 +523,14 @@ const uploadDocument = async (req, res) => {
 
             WHERE u.user_id = ?
                 AND u.status = 'active'
-                AND r.code IN (
-                'indexer',
-                'lead',
-                'assistant_manager',
-                'manager',
-                'operations_manager'
+               AND LOWER(TRIM(r.code)) IN (
+                    'indexer',
+                    'lead',
+                    'team_lead',
+                    'teamlead',
+                    'assistant_manager',
+                    'manager',
+                    'operations_manager'
                 )
             `,
             [
@@ -670,7 +681,7 @@ const buildDocumentScope = (actor) => {
     if (actor.role_code === "lead") {
 
         conditions.push(
-            "d.uploader_role = 'indexer'"
+            "LOWER(TRIM(d.uploader_role)) = 'indexer'"
         );
 
         conditions.push(`
@@ -696,7 +707,7 @@ const buildDocumentScope = (actor) => {
     if (DOCUMENT_MANAGER_ROLES.has(actor.role_code)) {
 
         conditions.push(
-            "d.uploader_role IN ('indexer', 'lead')"
+            "LOWER(TRIM(d.uploader_role)) IN ('indexer', 'lead', 'team_lead', 'teamlead')"
         );
 
         return {

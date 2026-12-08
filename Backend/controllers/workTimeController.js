@@ -65,7 +65,12 @@ const getActor = async (req, executor, lock = false) => {
             u.team_lead_id,
             u.shift_id,
             u.status,
-            r.code AS role_code
+            CASE LOWER(TRIM(r.code))
+    WHEN 'administrator' THEN 'admin'
+    WHEN 'team_lead' THEN 'lead'
+    WHEN 'teamlead' THEN 'lead'
+    ELSE LOWER(TRIM(r.code))
+END AS role_code
 
         FROM users u
 
@@ -142,7 +147,12 @@ const verifyBreakAccess = async (
             u.full_name,
             u.team_lead_id,
             u.status,
-            r.code AS role_code
+            CASE LOWER(TRIM(r.code))
+    WHEN 'administrator' THEN 'admin'
+    WHEN 'team_lead' THEN 'lead'
+    WHEN 'teamlead' THEN 'lead'
+    ELSE LOWER(TRIM(r.code))
+END AS role_code
 
         FROM users u
 
@@ -1535,7 +1545,7 @@ const getManageableIndexers = async (req, res) => {
             LEFT JOIN users tl
                 ON tl.user_id = u.team_lead_id
 
-            WHERE r.code = 'indexer'
+            WHERE LOWER(TRIM(r.code)) = 'indexer'
 
                 AND u.status = 'active'
 
@@ -1807,7 +1817,7 @@ const getDailyWorkReport = async (req, res) => {
             LEFT JOIN break_totals b
                 ON b.user_id = u.user_id
 
-            WHERE r.code = 'indexer'
+            WHERE LOWER(TRIM(r.code)) = 'indexer'
 
                 AND (
                     u.status = 'active'
