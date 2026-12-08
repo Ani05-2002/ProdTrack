@@ -324,7 +324,7 @@ const getFormById = async (req, res) => {
       SELECT *
       FROM recruitment_form
       WHERE form_id = ?
-      FOR SHARE
+      LOCK IN SHARE MODE
       `,
       [formId]
     );

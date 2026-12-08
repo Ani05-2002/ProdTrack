@@ -12,7 +12,20 @@ import {
   Alert,
   Box,
   Snackbar,
+  Button,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
+  Typography,
+  TextField,
+  CircularProgress,
 } from "@mui/material";
+import DeleteOutlineRoundedIcon from
+  "@mui/icons-material/DeleteOutlineRounded";
+
+import WarningAmberRoundedIcon from
+  "@mui/icons-material/WarningAmberRounded";
 
 // Imports the shared authenticated API helper.
 import { apiRequest } from "../lib/api.js";
@@ -53,7 +66,11 @@ const formatTimeForTable = (time) => {
 // Displays Project Master for Core Team and Administrator without changing the existing UI.
 function ProjectMasterCoreTeam({
   breadcrumb = "Core Team",
+  roleKey,
 }) {
+
+  const canDeleteProject =
+    roleKey === "administrator";
   // Controls whether the existing Project Details dialog is open.
   const [open, setOpen] = useState(false);
 
@@ -84,6 +101,19 @@ function ProjectMasterCoreTeam({
   // Tracks whether the Project Master data is currently loading.
   const [loading, setLoading] = useState(false);
 
+  // Permanent project deletion states.
+
+  const [deleteTarget, setDeleteTarget] =
+    useState(null);
+
+  const [deleteConfirmation, setDeleteConfirmation] =
+    useState("");
+
+  const [deleting, setDeleting] =
+    useState(false);
+
+  const [deleteError, setDeleteError] =
+    useState("");
 
   // ============================================================
   // LOAD PROJECTS
@@ -654,6 +684,128 @@ function ProjectMasterCoreTeam({
 
 
   // ============================================================
+  // PERMANENT PROJECT DELETION
+  // ============================================================
+
+  const openDeleteProject = (row) => {
+
+    if (!canDeleteProject || deleting || loading) {
+      return;
+    }
+
+    // Identify the exact project using its unique code.
+
+    const project = projects.find(
+      (item) => item.project_code === row?.[0]
+    );
+
+    if (!project) {
+
+      setErrorMessage(
+        "Unable to identify the selected project"
+      );
+
+      return;
+
+    }
+
+    setDeleteTarget(project);
+
+    setDeleteConfirmation("");
+
+    setDeleteError("");
+
+  };
+
+  const closeDeleteProject = () => {
+
+    if (deleting) return;
+
+    setDeleteTarget(null);
+
+    setDeleteConfirmation("");
+
+    setDeleteError("");
+
+  };
+
+  const handleDeleteProject = async () => {
+
+    if (
+      !canDeleteProject ||
+      !deleteTarget ||
+      deleteConfirmation !== "DELETE" ||
+      deleting
+    ) {
+      return;
+    }
+
+    try {
+
+      setDeleting(true);
+
+      setDeleteError("");
+
+      const response = await apiRequest(
+        `/core-team/projects/${deleteTarget.id}/delete`,
+        {
+          method: "POST",
+
+          body: JSON.stringify({
+            confirmation: deleteConfirmation,
+          }),
+        }
+      );
+
+      if (!response.success) {
+
+        throw new Error(
+          response.message ||
+          "Unable to delete project"
+        );
+
+      }
+
+      // Remove the deleted project from the current table.
+
+      setProjects(previous =>
+        previous.filter(
+          project => project.id !== deleteTarget.id
+        )
+      );
+
+      setSuccessMessage(
+        response.guideCleanupPending
+          ? `${deleteTarget.project_name} deleted. Guide file cleanup pending.`
+          : `${deleteTarget.project_name} deleted permanently`
+      );
+
+      setDeleteTarget(null);
+
+      setDeleteConfirmation("");
+
+      // Reload the latest database records.
+
+      await loadProjects();
+
+    } catch (error) {
+
+      setDeleteError(
+        error.message ||
+        "Unable to delete project. Refresh before retrying."
+      );
+
+      await loadProjects();
+
+    } finally {
+
+      setDeleting(false);
+
+    }
+
+  };
+
+  // ============================================================
   // PAGE UI
   // ============================================================
 
@@ -687,9 +839,159 @@ function ProjectMasterCoreTeam({
             ]}
             rows={rowsCoreTeam}
             onAction={openEdit}
+            onDeleteAction={
+              canDeleteProject
+                ? openDeleteProject
+                : undefined
+            }
           />
         </Box>
       </CorePageShell>
+
+      {/* PERMANENT PROJECT DELETE CONFIRMATION */}
+
+      <Dialog
+        open={canDeleteProject && Boolean(deleteTarget)}
+        onClose={closeDeleteProject}
+        maxWidth="sm"
+        fullWidth
+        disableEscapeKeyDown={deleting}
+        PaperProps={{
+          sx: {
+            borderRadius: "16px",
+          },
+        }}
+      >
+
+        <DialogTitle
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1.5,
+            fontWeight: 700,
+            color: "#dc2626",
+          }}
+        >
+
+          <WarningAmberRoundedIcon />
+
+          Delete Project Permanently?
+
+        </DialogTitle>
+
+        <DialogContent>
+
+          <Typography
+            sx={{
+              fontSize: 14,
+              mb: 2,
+            }}
+          >
+
+            Are you sure you want to permanently delete{" "}
+
+            <strong>
+              {deleteTarget?.project_name}
+            </strong>
+
+            {" "}({deleteTarget?.project_code})?
+
+          </Typography>
+
+          <Alert
+            severity="error"
+            sx={{ mb: 2 }}
+          >
+
+            All related production entries, corrections,
+            project assignments, categories, guides,
+            targets and project data will be permanently
+            deleted.
+
+            This action cannot be undone.
+
+          </Alert>
+
+          <Typography
+            sx={{
+              fontSize: 13,
+              color: "#64748b",
+              mb: 1,
+            }}
+          >
+
+            Type DELETE to confirm permanent deletion.
+
+          </Typography>
+
+          <TextField
+            fullWidth
+            size="small"
+            placeholder="DELETE"
+            value={deleteConfirmation}
+            disabled={deleting}
+            onChange={(event) =>
+              setDeleteConfirmation(event.target.value)
+            }
+            autoComplete="off"
+          />
+
+          {deleteError && (
+
+            <Alert
+              severity="error"
+              sx={{ mt: 2 }}
+            >
+
+              {deleteError}
+
+            </Alert>
+
+          )}
+
+        </DialogContent>
+
+        <DialogActions sx={{ px: 3, pb: 2.5 }}>
+
+          <Button
+            variant="outlined"
+            disabled={deleting}
+            onClick={closeDeleteProject}
+            sx={{ textTransform: "none" }}
+          >
+
+            Cancel
+
+          </Button>
+
+          <Button
+            variant="contained"
+            color="error"
+            disabled={
+              deleting ||
+              deleteConfirmation !== "DELETE"
+            }
+            onClick={handleDeleteProject}
+            startIcon={
+              deleting
+                ? <CircularProgress size={16} color="inherit" />
+                : <DeleteOutlineRoundedIcon />
+            }
+            sx={{
+              textTransform: "none",
+              fontWeight: 600,
+            }}
+          >
+
+            {deleting
+              ? "Deleting..."
+              : "Delete Project"}
+
+          </Button>
+
+        </DialogActions>
+
+      </Dialog>
 
       {/* Keeps the existing Project Details dialog while connecting it to live API data. */}
       <CoreFormDialog

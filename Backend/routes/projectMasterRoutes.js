@@ -12,6 +12,7 @@ const {
   getAllProjects,
   createProject,
   updateProject,
+  deleteProject,
   getTeamLeads,
   getReportingCategories,
   getProjectFields,
@@ -86,5 +87,22 @@ router.post(
   updateProject
 );
 
+// Permanently delete a project — Administrator only.
+
+router.delete(
+  "/projects/:id",
+  authenticate,
+  allowRoles("administrator"),
+  deleteProject
+);
+
+// Dedicated POST endpoint for CWP compatibility.
+
+router.post(
+  "/projects/:id/delete",
+  authenticate,
+  allowRoles("administrator"),
+  deleteProject
+);
 // Exports the Project Master router so index.js can register it.
 module.exports = router;

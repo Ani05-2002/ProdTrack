@@ -16,6 +16,7 @@ import {
 import apiRequest from "../lib/api.js";
 import { Tabs, Tab } from "@mui/material";
 import DailyWorkStatementReports from "../components/DailyWorkStatementReports.jsx";
+import DailyWorkDocumentReports from "../components/DailyWorkDocumentReports.jsx";
 import WorkBreakReports from "../components/WorkBreakReports.jsx";
 import ExcelJS from "exceljs";
 import { useToast } from "../components/ToastProvider.jsx";
@@ -460,6 +461,11 @@ export default function Reports(props) {
           value="statements"
         />
 
+        <Tab
+          label="Daily Work Documents"
+          value="documents"
+        />
+
         {canViewWorkBreakReports && (
 
           <Tab
@@ -472,21 +478,21 @@ export default function Reports(props) {
       </Tabs>
 
       {/* REPORT CONTENT */}
+      {activeTab === "documents" ? (
 
-      {activeTab === "statements" ? (
+        <DailyWorkDocumentReports />
+
+      ) : activeTab === "statements" ? (
 
         <DailyWorkStatementReports
-
           searchTarget={
             props.navigationData?.reportTab === "statements"
               ? props.navigationData
               : null
           }
-
         />
 
-      ) : activeTab === "workBreak" &&
-        canViewWorkBreakReports ? (
+      ) : activeTab === "workBreak" && canViewWorkBreakReports ? (
 
         <WorkBreakReports />
 
@@ -495,7 +501,6 @@ export default function Reports(props) {
         <ExistingReports {...props} />
 
       )}
-
     </Box>
   );
 }

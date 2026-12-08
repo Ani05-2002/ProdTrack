@@ -2231,6 +2231,7 @@ function TeamPendingEntries({ projectId, projectName, onReviewSuccess }) {
 
 function TeamLeadDailyEntryTeamLead({ navigationData }) {
   const MANUAL_COUNTS_FROM = "2026-11-18";
+  const AUTO_COUNTS_FROM = "2026-12-07";
 
   const toast = useToast();
 
@@ -2289,6 +2290,44 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
 
     notes: "",
   });
+
+  // Determine whether automatic production counts are enabled.
+
+  const useAutomaticCounts =
+    formData.productionDate >= AUTO_COUNTS_FROM;
+
+  // Find the selected reporting category.
+
+  const selectedCategorySummary =
+    !summaryLoading &&
+      String(projectSummary.projectId) ===
+      String(formData.projectId) &&
+      projectSummary.productionDate ===
+      formData.productionDate
+
+      ? projectSummary.categorySummaries?.find(
+        category =>
+          category.categoryName ===
+          formData.reportingCategory
+      )
+
+      : null;
+
+  // Automatic reviewed Indexer totals.
+
+  const automaticDocumentsCompleted =
+    selectedCategorySummary
+      ? Number(
+        selectedCategorySummary.reviewedCompleted || 0
+      )
+      : "";
+
+  const automaticBatchesProcessed =
+    selectedCategorySummary
+      ? Number(
+        selectedCategorySummary.reviewedBatchesProcessed || 0
+      )
+      : "";
 
   // ===================================================
   // LOAD ASSIGNED PROJECTS
@@ -2436,6 +2475,9 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
       );
 
       setProjectSummary({
+        projectId: data.projectId,
+        productionDate: data.productionDate,
+
         projectName: data.projectName || "",
 
         received: Number(data.received || 0),
@@ -2649,9 +2691,9 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
     const numbers = {
       // NEW: Documents Completed.
 
-      documentsCompleted: readCount(
-        formData.documentsCompleted
-      ),
+      documentsCompleted: useAutomaticCounts
+        ? null
+        : readCount(formData.documentsCompleted),
 
       // NEW: Extracted Documents.
 
@@ -2661,10 +2703,9 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
 
       // NEW: Batches Processed.
 
-      batchesProcessed: readCount(
-        formData.batchesProcessed
-      ),
-
+      batchesProcessed: useAutomaticCounts
+        ? null
+        : readCount(formData.batchesProcessed),
       // Existing Team Lead counts.
 
       documentsReceived: Number(
@@ -2717,6 +2758,50 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
     // Empty values are allowed while saving a draft.
 
     if (
+      useAutomaticCounts &&
+      statusToSend === "submitted"
+    ) {
+
+      const requiredFields = [
+        ["documentsReceived", "Documents Received"],
+        ["documentsPending", "Pending Documents"],
+        ["batchesReceived", "Batches Received"],
+        ["batchesPending", "Batches Pending"],
+        ["extractedDocuments", "Extracted Documents"],
+      ];
+
+      const missingField = requiredFields.find(
+        ([key]) =>
+          formData[key] == null ||
+          String(formData[key]).trim() === ""
+      );
+
+      if (missingField) {
+
+        toast.warning(
+          `Enter ${missingField[1]}. Use 0 if none.`
+        );
+
+        return;
+
+      }
+
+      if (!selectedCategorySummary) {
+
+        toast.warning(
+          "Automatic production counts are not available. Refresh the page and try again."
+        );
+
+        return;
+
+      }
+
+    }
+
+    // Preserve historical manual validation.
+
+    if (
+      !useAutomaticCounts &&
       useManualCounts &&
       statusToSend === "submitted" &&
       [
@@ -2725,11 +2810,13 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
         numbers.batchesProcessed,
       ].some((value) => value === null)
     ) {
+
       toast.warning(
         "Enter Documents Completed, Extracted Documents and Batches Processed. Use 0 if none."
       );
 
       return;
+
     }
 
     setSaving(true);
@@ -3347,28 +3434,63 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
             />
           </Field>
 
-          {/* NEW: MANUAL DOCUMENTS COMPLETED */}
+          {/* AUTOMATIC DOCUMENTS COMPLETED */}
 
-          {formData.productionDate >=
-            MANUAL_COUNTS_FROM && (
-              <Field label="Documents Completed">
-                <TextField
-                  name="documentsCompleted"
-                  type="number"
-                  value={formData.documentsCompleted}
-                  onChange={handleInputChange}
-                  fullWidth
-                  size="small"
-                  slotProps={{
-                    htmlInput: {
-                      min: 0,
-                      step: 1,
+          {formData.productionDate >= MANUAL_COUNTS_FROM && (
+
+            <Field label="Documents Completed">
+
+              <TextField
+                name="documentsCompleted"
+                type="number"
+
+                value={
+                  useAutomaticCounts
+                    ? automaticDocumentsCompleted
+                    : formData.documentsCompleted
+                }
+
+                onChange={
+                  useAutomaticCounts
+                    ? undefined
+                    : handleInputChange
+                }
+
+                fullWidth
+                size="small"
+
+                slotProps={{
+                  htmlInput: {
+                    min: 0,
+                    step: 1,
+                    readOnly: useAutomaticCounts,
+                  },
+                }}
+
+                helperText={
+                  useAutomaticCounts
+                    ? "Automatically calculated from reviewed Indexers"
+                    : undefined
+                }
+
+                sx={{
+                  ...inputSx,
+
+                  ...(useAutomaticCounts && {
+                    "& .MuiOutlinedInput-root": {
+                      ...inputSx["& .MuiOutlinedInput-root"],
+                      bgcolor: "#f0fdf4",
+                      color: "#15803d",
+                      fontWeight: 700,
                     },
-                  }}
-                  sx={inputSx}
-                />
-              </Field>
-            )}
+                  }),
+                }}
+
+              />
+
+            </Field>
+
+          )}
 
           {/* NEW: MANUAL EXTRACTED DOCUMENTS */}
 
@@ -3427,29 +3549,63 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
               sx={inputSx}
             />
           </Field>
+          {/* AUTOMATIC BATCHES PROCESSED */}
 
-          {/* NEW: MANUAL BATCHES PROCESSED */}
+          {formData.productionDate >= MANUAL_COUNTS_FROM && (
 
-          {formData.productionDate >=
-            MANUAL_COUNTS_FROM && (
-              <Field label="Batches Processed">
-                <TextField
-                  name="batchesProcessed"
-                  type="number"
-                  value={formData.batchesProcessed}
-                  onChange={handleInputChange}
-                  fullWidth
-                  size="small"
-                  slotProps={{
-                    htmlInput: {
-                      min: 0,
-                      step: 1,
+            <Field label="Batches Processed">
+
+              <TextField
+                name="batchesProcessed"
+                type="number"
+
+                value={
+                  useAutomaticCounts
+                    ? automaticBatchesProcessed
+                    : formData.batchesProcessed
+                }
+
+                onChange={
+                  useAutomaticCounts
+                    ? undefined
+                    : handleInputChange
+                }
+
+                fullWidth
+                size="small"
+
+                slotProps={{
+                  htmlInput: {
+                    min: 0,
+                    step: 1,
+                    readOnly: useAutomaticCounts,
+                  },
+                }}
+
+                helperText={
+                  useAutomaticCounts
+                    ? "Automatically calculated from reviewed Indexers"
+                    : undefined
+                }
+
+                sx={{
+                  ...inputSx,
+
+                  ...(useAutomaticCounts && {
+                    "& .MuiOutlinedInput-root": {
+                      ...inputSx["& .MuiOutlinedInput-root"],
+                      bgcolor: "#f0fdf4",
+                      color: "#15803d",
+                      fontWeight: 700,
                     },
-                  }}
-                  sx={inputSx}
-                />
-              </Field>
-            )}
+                  }),
+                }}
+
+              />
+
+            </Field>
+
+          )}
 
           {/* BATCHES PENDING */}
 

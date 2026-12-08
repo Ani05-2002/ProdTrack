@@ -106,6 +106,10 @@ const {
 const {
   startWorkBreakNotificationJob,
 } = require("./Jobs/workBreakNotificationJob");
+const {
+  startDailyWorkDocumentCleanupJob,
+} = require("./Jobs/dailyWorkDocumentCleanupJob");
+const dailyWorkDocumentRoutes = require("./routes/dailyWorkDocumentRoutes");
 
 
 app.set("trust proxy", 1);
@@ -123,6 +127,7 @@ const ALLOWED_ORIGINS = [
 const isLocalOrigin = (origin) =>
   /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
 
+
 const corsOptions = {
   origin: (origin, callback) => {
     if (!origin) return callback(null, true);
@@ -139,8 +144,17 @@ const corsOptions = {
     "Accept",
     "X-HTTP-Method-Override",
   ],
+
+  // Allow frontend to read document download headers.
+  exposedHeaders: [
+    "Content-Disposition",
+    "Content-Length",
+    "Retry-After",
+  ],
+
   maxAge: 86400,
 };
+
 
 app.use(cors(corsOptions));
 app.options(/.*/, cors(corsOptions));
@@ -261,6 +275,7 @@ app.use("/api/hr", hrRoutes);
 app.use("/api/recruitment", recruitmentRoutes);
 app.use("/api/work-time", workTimeRoutes);
 app.use("/api/public/recruitment", publicRecruitmentRoutes);
+app.use("/api/daily-work-documents", dailyWorkDocumentRoutes);
 // UPDATED: Automatic locking scheduler
 // Indexer entries must be reviewed before they can be locked.
 
@@ -323,8 +338,7 @@ const runAutoLock = async () => {
       writeLog(
         "app.log",
         "INFO",
-        `Auto-lock: ${result.affectedRows} entr${
-          result.affectedRows === 1 ? "y" : "ies"
+        `Auto-lock: ${result.affectedRows} entr${result.affectedRows === 1 ? "y" : "ies"
         } locked`,
       );
     }
@@ -465,6 +479,7 @@ const onListening = () => {
 
   startRecruitmentCleanupJobs();
   startWorkBreakNotificationJob();
+  startDailyWorkDocumentCleanupJob();
 };
 
 const bindServer = () =>

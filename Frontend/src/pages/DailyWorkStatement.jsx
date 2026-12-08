@@ -21,6 +21,7 @@ import SendRoundedIcon from "@mui/icons-material/SendRounded";
 import DescriptionRoundedIcon from "@mui/icons-material/DescriptionRounded";
 
 import SpreadsheetEditor from "../components/SpreadsheetEditor.jsx";
+import DailyWorkDocuments from "../components/DailyWorkDocuments.jsx";
 
 import apiRequest from "../lib/api.js";
 
@@ -71,7 +72,13 @@ const buttonSx = {
 // DAILY WORK STATEMENT PAGE
 // ============================================================
 
-export default function DailyWorkStatement() {
+export default function DailyWorkStatement({ roleKey }) {
+
+  const canUploadDocuments = [
+    "indexer",
+    "teamLead",
+    "coreTeam"
+  ].includes(roleKey);
   const spreadsheetRef = useRef(null);
 
   const actionRef = useRef(false);
@@ -471,107 +478,110 @@ export default function DailyWorkStatement() {
               : "Prepare and submit your complete daily work statement."}
           </Typography>
         </Box>
+      </Box>
+      {/* DAILY WORK DOCUMENTS */}
+
+      {canUploadDocuments && (
+        <DailyWorkDocuments />
+      )}
 
 
-        {/* TOP RIGHT ACTION BUTTONS */}
+      {/* TOP RIGHT ACTION BUTTONS */}
 
-        {!loading && !loadError && !isSubmitted && (
-          <Box
+      {!loading && !loadError && !isSubmitted && (
+        <Box
+          sx={{
+            display: "flex",
+            justifyContent: "flex-end",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 1.5,
+            ml: "auto",
+          }}
+        >
+          {/* SAVE DRAFT — ALL ROLES */}
+
+          <Button
+            variant="outlined"
+            startIcon={<SaveRoundedIcon />}
+            disabled={saving}
+            onClick={() => saveStatement("draft")}
             sx={{
-              display: "flex",
-              justifyContent: "flex-end",
-              alignItems: "center",
-              flexWrap: "wrap",
-              gap: 1.5,
-              ml: "auto",
+              ...buttonSx,
+              borderColor: "#3169e8",
+              color: "#3169e8",
             }}
           >
-            {/* SAVE DRAFT — ALL ROLES */}
+            Save Draft
+          </Button>
 
+          {/* SUBMIT — ALL ROLES EXCEPT ADMIN */}
+
+          {canSubmit && (
             <Button
-              variant="outlined"
-              startIcon={<SaveRoundedIcon />}
+              variant="contained"
+              startIcon={
+                saving ? (
+                  <CircularProgress
+                    size={16}
+                    color="inherit"
+                  />
+                ) : (
+                  <SendRoundedIcon />
+                )
+              }
               disabled={saving}
-              onClick={() => saveStatement("draft")}
+              onClick={() => saveStatement("submitted")}
               sx={{
                 ...buttonSx,
-                borderColor: "#3169e8",
-                color: "#3169e8",
+                bgcolor: "#3169e8",
+                boxShadow:
+                  "0 4px 12px rgba(49,105,232,0.25)",
+                "&:hover": {
+                  bgcolor: "#2458cb",
+                },
               }}
             >
-              Save Draft
+              {saving
+                ? "Please Wait..."
+                : "Submit Statement"}
             </Button>
+          )}
 
-            {/* SUBMIT — ALL ROLES EXCEPT ADMIN */}
+          {/* EXPORT EXCEL — ADMIN ONLY */}
 
-            {canSubmit && (
-              <Button
-                variant="contained"
-                startIcon={
-                  saving ? (
-                    <CircularProgress
-                      size={16}
-                      color="inherit"
-                    />
-                  ) : (
-                    <SendRoundedIcon />
-                  )
-                }
-                disabled={saving}
-                onClick={() => saveStatement("submitted")}
-                sx={{
-                  ...buttonSx,
-                  bgcolor: "#3169e8",
-                  boxShadow:
-                    "0 4px 12px rgba(49,105,232,0.25)",
-                  "&:hover": {
-                    bgcolor: "#2458cb",
-                  },
-                }}
-              >
-                {saving
-                  ? "Please Wait..."
-                  : "Submit Statement"}
-              </Button>
-            )}
-
-            {/* EXPORT EXCEL — ADMIN ONLY */}
-
-            {canExport && (
-              <Button
-                variant="contained"
-                startIcon={
-                  saving ? (
-                    <CircularProgress
-                      size={16}
-                      color="inherit"
-                    />
-                  ) : (
-                    <DownloadRoundedIcon />
-                  )
-                }
-                disabled={saving}
-                onClick={handleExportStatement}
-                sx={{
-                  ...buttonSx,
-                  bgcolor: "#15803d",
-                  boxShadow:
-                    "0 4px 12px rgba(21,128,61,0.25)",
-                  "&:hover": {
-                    bgcolor: "#166534",
-                  },
-                }}
-              >
-                {saving
-                  ? "Please Wait..."
-                  : "Export Excel"}
-              </Button>
-            )}
-          </Box>
-        )}
-
-      </Box>
-
+          {canExport && (
+            <Button
+              variant="contained"
+              startIcon={
+                saving ? (
+                  <CircularProgress
+                    size={16}
+                    color="inherit"
+                  />
+                ) : (
+                  <DownloadRoundedIcon />
+                )
+              }
+              disabled={saving}
+              onClick={handleExportStatement}
+              sx={{
+                ...buttonSx,
+                bgcolor: "#15803d",
+                boxShadow:
+                  "0 4px 12px rgba(21,128,61,0.25)",
+                "&:hover": {
+                  bgcolor: "#166534",
+                },
+              }}
+            >
+              {saving
+                ? "Please Wait..."
+                : "Export Excel"}
+            </Button>
+          )}
+        </Box>
+      )}
 
       {/* EMPLOYEE DETAILS */}
 

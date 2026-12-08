@@ -166,7 +166,7 @@ const getPublicForm = async (req, res) => {
       WHERE form_slug = ?
       AND status = 'PUBLISHED'
 
-      FOR SHARE
+      LOCK IN SHARE MODE
       `,
       [slug]
     );

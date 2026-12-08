@@ -1,5 +1,9 @@
 // Imports the shared MySQL database connection pool.
 const db = require("../config/db");
+const {
+  getGuideFilename,
+  cleanupProjectGuideFiles
+} = require("../utils/projectGuideCleanup");
 const { TEAM_LEAD_ROLE_SQL, INDEXER_ROLE_SQL } = require("../utils/roleSql");
 
 
@@ -170,7 +174,7 @@ const getReportingCategories = async (req, res) => {
   try {
     // Loads all available reporting categories.
     const [categories] = await db.query(
-  `
+      `
     SELECT
       category_id,
       name,
@@ -178,7 +182,7 @@ const getReportingCategories = async (req, res) => {
     FROM reporting_category
     ORDER BY role_type ASC, name ASC
   `
-);
+    );
 
     // Returns category dropdown data.
     return res.status(200).json({
@@ -1183,6 +1187,433 @@ const getProjectFields = async (req, res) => {
   }
 };
 
+// ============================================================
+// 7. PERMANENTLY DELETE PROJECT — ADMINISTRATOR ONLY
+// ============================================================
+
+const deleteProject = async (req, res) => {
+
+  let connection;
+  let transactionStarted = false;
+  let commitAttempted = false;
+
+  try {
+
+    // Validate the selected project ID.
+
+    const projectId = Number(req.params.id);
+
+    if (
+      !/^[1-9]\d*$/.test(String(req.params.id)) ||
+      !Number.isSafeInteger(projectId) ||
+      projectId <= 0
+    ) {
+
+      return res.status(400).json({
+        success: false,
+        message: "Invalid project ID",
+      });
+
+    }
+
+    // Require explicit permanent deletion confirmation.
+
+    if (req.body?.confirmation !== "DELETE") {
+
+      return res.status(400).json({
+        success: false,
+        message: "Permanent deletion confirmation is required",
+      });
+
+    }
+
+    connection = await db.getConnection();
+
+    await connection.beginTransaction();
+
+    transactionStarted = true;
+
+    // Verify the Administrator's current database role.
+
+    const [actors] = await connection.query(
+      `
+      SELECT
+        u.user_id,
+        r.code AS role_code
+      FROM users u
+      INNER JOIN role r
+        ON r.role_id = u.role_id
+      WHERE u.user_id = ?
+        AND u.status = 'active'
+      FOR UPDATE
+      `,
+      [req.user?.id || 0]
+    );
+
+    if (
+      !actors.length ||
+      actors[0].role_code !== "admin"
+    ) {
+
+      const error = new Error(
+        "Only Administrator can delete projects"
+      );
+
+      error.status = 403;
+
+      throw error;
+
+    }
+
+    // Lock the selected project during deletion.
+
+    const [projects] = await connection.query(
+      `
+      SELECT
+        project_id,
+        project_code,
+        project_name
+      FROM project
+      WHERE project_id = ?
+      FOR UPDATE
+      `,
+      [projectId]
+    );
+
+    if (!projects.length) {
+
+      const error = new Error("Project not found");
+
+      error.status = 404;
+
+      throw error;
+
+    }
+
+    const project = projects[0];
+
+    // Lock guide records belonging to this project.
+
+    await connection.query(
+      `
+      SELECT guide_id
+      FROM guide
+      WHERE project_id = ?
+      FOR UPDATE
+      `,
+      [projectId]
+    );
+
+    // Identify physical guide files before database deletion.
+
+    const [guideFiles] = await connection.query(
+      `
+      SELECT
+        gv.version_id,
+        gv.file_path
+      FROM guide_version gv
+      INNER JOIN guide g
+        ON g.guide_id = gv.guide_id
+      WHERE g.project_id = ?
+        AND gv.file_path IS NOT NULL
+        AND TRIM(gv.file_path) <> ''
+      FOR UPDATE
+      `,
+      [projectId]
+    );
+
+    // TEMPORARY SAFETY CHECK.
+    // Removed only after physical guide cleanup is implemented.
+
+    // Register guide files for cleanup before
+    // deleting their database records.
+
+    const uniqueGuidePaths = [
+      ...new Set(
+        guideFiles.map(file => file.file_path)
+      )
+    ];
+
+    for (const filePath of uniqueGuidePaths) {
+
+      // Reject unexpected or unsafe paths.
+
+      try {
+
+        getGuideFilename(filePath);
+
+      } catch {
+
+        const error = new Error(
+          "Project contains an unsupported guide file path"
+        );
+
+        error.status = 409;
+
+        throw error;
+
+      }
+
+      await connection.execute(
+        `
+        INSERT INTO project_guide_cleanup (
+            project_id,
+            file_path
+        )
+        VALUES (?, ?)
+        `,
+        [
+          projectId,
+          filePath
+        ]
+      );
+
+    }
+
+    // Protect against inconsistent cross-project references.
+
+    const [crossProjectCorrections] =
+      await connection.query(
+        `
+        SELECT cr.entry_id
+        FROM correction_request cr
+        INNER JOIN daily_entry de
+          ON de.entry_id = cr.entry_id
+        WHERE de.project_id = ?
+          AND NOT (cr.project_id <=> de.project_id)
+        LIMIT 1
+        FOR UPDATE
+        `,
+        [projectId]
+      );
+
+    if (crossProjectCorrections.length > 0) {
+
+      const error = new Error(
+        "Cross-project correction references detected"
+      );
+
+      error.status = 409;
+
+      throw error;
+
+    }
+
+    // ================================================
+    // 1. DELETE PROJECT CORRECTION REQUESTS
+    // ================================================
+
+    const [corrections] = await connection.query(
+      `
+      DELETE FROM correction_request
+      WHERE project_id = ?
+      `,
+      [projectId]
+    );
+
+    // ================================================
+    // 2. DELETE PROJECT DAILY ENTRIES
+    // ================================================
+
+    // Automatically removes:
+    // daily_entry_value
+    // daily_entry_indexer_category
+
+    const [entries] = await connection.query(
+      `
+      DELETE FROM daily_entry
+      WHERE project_id = ?
+      `,
+      [projectId]
+    );
+
+    // ================================================
+    // 3. DELETE PROJECT CATEGORY MAPPINGS
+    // ================================================
+
+    const [categories] = await connection.query(
+      `
+      DELETE FROM project_reporting_category
+      WHERE project_id = ?
+      `,
+      [projectId]
+    );
+
+    // ================================================
+    // 4. PERMANENTLY DELETE PROJECT
+    // ================================================
+
+    // MySQL CASCADE automatically removes:
+    //
+    // announcement
+    // guide
+    // guide_version
+    // guide_section
+    // guide_acknowledgement
+    // production_target
+    // project_assignment
+    // project_field
+
+    const [result] = await connection.query(
+      `
+      DELETE FROM project
+      WHERE project_id = ?
+      `,
+      [projectId]
+    );
+
+    if (result.affectedRows !== 1) {
+
+      throw new Error("Project deletion failed");
+
+    }
+
+    // ================================================
+    // 5. RECORD ADMINISTRATOR AUDIT LOG
+    // ================================================
+
+    await connection.query(
+      `
+      INSERT INTO audit_log (
+        user_id,
+        action,
+        entity_type,
+        entity_ref,
+        detail
+      )
+      VALUES (?, ?, ?, ?, ?)
+      `,
+      [
+        actors[0].user_id,
+        "Deleted project",
+        "project",
+        String(projectId),
+        `Permanently deleted project ${project.project_code}. ` +
+        `Daily entries: ${entries.affectedRows}, ` +
+        `Corrections: ${corrections.affectedRows}, ` +
+        `Category mappings: ${categories.affectedRows}`,
+      ]
+    );
+
+    // Save all database deletions together.
+
+    commitAttempted = true;
+
+    await connection.commit();
+
+    transactionStarted = false;
+
+    // Release the transaction connection before file cleanup.
+
+    connection.release();
+
+    connection = null;
+
+    // Clean up physical guide files only after
+    // successful database deletion.
+
+    let guideCleanup = null;
+
+    let guideCleanupPending = false;
+
+    try {
+
+      guideCleanup = await cleanupProjectGuideFiles(
+        projectId
+      );
+
+      guideCleanupPending =
+        guideCleanup.failed > 0;
+
+    } catch (cleanupError) {
+
+      guideCleanupPending = true;
+
+      console.error(
+        "Project Guide Cleanup Pending:",
+        cleanupError
+      );
+
+    }
+
+    return res.status(200).json({
+
+      success: true,
+
+      message: guideCleanupPending
+
+        ? "Project deleted. Guide file cleanup is pending."
+
+        : "Project deleted permanently",
+
+      deletedProjectId: projectId,
+
+      guideCleanupPending,
+
+      guideCleanup,
+
+      deletedRecords: {
+        dailyEntries: entries.affectedRows,
+        corrections: corrections.affectedRows,
+        categoryMappings: categories.affectedRows
+      }
+
+    });
+
+  } catch (error) {
+
+    if (connection && transactionStarted) {
+
+      try {
+
+        await connection.rollback();
+
+      } catch (rollbackError) {
+
+        console.error(
+          "Project Deletion Rollback Error:",
+          rollbackError
+        );
+
+      }
+
+    }
+
+    console.error("Delete Project Error:", error);
+
+    if (commitAttempted) {
+
+      return res.status(500).json({
+        success: false,
+        message:
+          "Deletion result could not be confirmed. " +
+          "Refresh Project Master before trying again.",
+      });
+
+    }
+
+    return res.status(error.status || 500).json({
+
+      success: false,
+
+      message:
+        error.status
+          ? error.message
+          : "Failed to delete project. No confirmed deletion.",
+
+    });
+
+  } finally {
+
+    if (connection) {
+
+      connection.release();
+
+    }
+
+  }
+
+};
 
 // ============================================================
 // EXPORTS
@@ -1193,8 +1624,8 @@ module.exports = {
   getAllProjects,
   createProject,
   updateProject,
+  deleteProject,
   getTeamLeads,
   getReportingCategories,
   getProjectFields,
 };
-

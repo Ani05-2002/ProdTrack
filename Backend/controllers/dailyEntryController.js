@@ -222,6 +222,7 @@ const getShiftSubmissionStatus = async (req, res) => {
 // ============================================================
 
 const MANUAL_COUNTS_FROM = "2026-11-18";
+const AUTO_COUNTS_FROM = "2026-12-07";
 
 function readManualTeamLeadCounts(req, productionDate, statusCode) {
   const counts = {
@@ -237,11 +238,20 @@ function readManualTeamLeadCounts(req, productionDate, statusCode) {
     return counts;
   }
 
-  const fields = [
-    ["completed", "teamLeadDocumentsCompleted", "Documents Completed"],
-    ["extracted", "extractedDocuments", "Extracted Documents"],
-    ["processed", "teamLeadBatchesProcessed", "Batches Processed"],
-  ];
+  const fields =
+    productionDate >= AUTO_COUNTS_FROM
+      ? [
+        ["received", "documentsReceived", "Documents Received"],
+        ["extracted", "extractedDocuments", "Extracted Documents"],
+        ["pending", "documentsPending", "Pending Documents"],
+        ["batchesReceived", "batchesReceived", "Batches Received"],
+        ["batchesPending", "batchesPending", "Batches Pending"],
+      ]
+      : [
+        ["completed", "teamLeadDocumentsCompleted", "Documents Completed"],
+        ["extracted", "extractedDocuments", "Extracted Documents"],
+        ["processed", "teamLeadBatchesProcessed", "Batches Processed"],
+      ];
 
   for (const [key, name, label] of fields) {
     const raw = req.body[name];
@@ -282,6 +292,114 @@ function readManualTeamLeadCounts(req, productionDate, statusCode) {
 
   return counts;
 }
+
+// ============================================================
+// AUTOMATIC TEAM LEAD PRODUCTION COUNTS
+// ============================================================
+
+const getAutomaticTeamLeadCounts = async (
+  executor,
+  projectId,
+  productionDate,
+  categoryId
+) => {
+
+  // Validate Team Lead reporting category.
+
+  const [categories] = await executor.query(
+    `
+    SELECT rc.category_id
+    FROM reporting_category rc
+
+    JOIN project_reporting_category prc
+      ON prc.category_id = rc.category_id
+
+    WHERE prc.project_id = ?
+      AND rc.category_id = ?
+      AND rc.role_type = 'teamLead'
+
+    LIMIT 1
+    `,
+    [projectId, categoryId]
+  );
+
+  if (!categories.length) {
+
+    throw Object.assign(
+      new Error("Select a valid Team Lead reporting category"),
+      { httpStatus: 400 }
+    );
+
+  }
+
+  // Calculate reviewed Indexer totals.
+
+  const [rows] = await executor.query(
+    `
+    SELECT
+      COALESCE(SUM(de.docs_completed), 0) AS completed,
+      COALESCE(SUM(de.batches_processed), 0) AS processed
+
+    FROM daily_entry de
+
+    JOIN users u
+      ON u.user_id = de.user_id
+
+    JOIN role r
+      ON r.role_id = u.role_id
+
+    JOIN entry_status es
+      ON es.status_id = de.status_id
+
+    WHERE de.project_id = ?
+      AND de.production_date = ?
+      AND de.team_lead_category_id = ?
+
+      AND r.code = 'indexer'
+
+      AND es.code IN ('reviewed', 'locked')
+
+      AND de.reviewed_at IS NOT NULL
+      AND de.reviewed_by IS NOT NULL
+    `,
+    [
+      projectId,
+      productionDate,
+      categoryId
+    ]
+  );
+
+  const completed = Number(
+    rows[0]?.completed || 0
+  );
+
+  const processed = Number(
+    rows[0]?.processed || 0
+  );
+
+  if (
+    [completed, processed].some(
+      value =>
+        !Number.isSafeInteger(value) ||
+        value < 0 ||
+        value > 4294967295
+    )
+  ) {
+
+    throw Object.assign(
+      new Error("Automatic production totals exceed the allowed range"),
+      { httpStatus: 400 }
+    );
+
+  }
+
+  return {
+    completed,
+    processed
+  };
+
+};
+
 
 // ============================================================
 // AUTOMATIC ATTENDANCE
@@ -727,14 +845,22 @@ const createEntry = async (req, res) => {
         ? Number(documentsReceived || 0)
         : 0;
 
-    const completed = Number(documentsCompleted || 0);
+    const completed =
+      req.user.role === "teamLead" &&
+        productionDate >= AUTO_COUNTS_FROM
+        ? 0
+        : Number(documentsCompleted || 0);
 
     const batchesReceivedCount =
       req.user.role === "teamLead"
         ? Number(batchesReceived ?? 0)
         : 0;
 
-    const processed = Number(batchesProcessed || 0);
+    const processed =
+      req.user.role === "teamLead" &&
+        productionDate >= AUTO_COUNTS_FROM
+        ? 0
+        : Number(batchesProcessed || 0);
 
     const isTeamLead = req.user.role === "teamLead";
 
@@ -1000,6 +1126,28 @@ const createEntry = async (req, res) => {
       }
     }
 
+    // Generate Team Lead counts automatically.
+
+    if (
+      req.user.role === "teamLead" &&
+      productionDate >= AUTO_COUNTS_FROM
+    ) {
+
+      const automaticCounts =
+        await getAutomaticTeamLeadCounts(
+          connection,
+          Number(projectId),
+          productionDate,
+          categoryId
+        );
+
+      manualCounts.completed =
+        automaticCounts.completed;
+
+      manualCounts.processed =
+        automaticCounts.processed;
+
+    }
     // Save Team Lead manual counts separately from Indexer counts.
 
     const [result] = await connection.query(
@@ -1506,13 +1654,21 @@ const updateEntry = async (req, res) => {
 
     const numbers = [
       received,
-      documentsCompleted,
+
+      req.user.role === "teamLead" &&
+        productionDate >= AUTO_COUNTS_FROM
+        ? 0
+        : documentsCompleted,
 
       req.user.role === "teamLead"
         ? batchesReceived
         : 0,
 
-      batchesProcessed,
+      req.user.role === "teamLead" &&
+        productionDate >= AUTO_COUNTS_FROM
+        ? 0
+        : batchesProcessed,
+
       errorsFlagged,
     ].map((value) => Number(value ?? 0));
 
@@ -1611,6 +1767,29 @@ const updateEntry = async (req, res) => {
         httpStatus,
       });
     };
+
+    // Recalculate automatic counts when updating a Team Lead entry.
+
+    if (
+      req.user.role === "teamLead" &&
+      productionDate >= AUTO_COUNTS_FROM
+    ) {
+
+      const automaticCounts =
+        await getAutomaticTeamLeadCounts(
+          connection,
+          selectedProjectId,
+          productionDate,
+          categoryId
+        );
+
+      manualCounts.completed =
+        automaticCounts.completed;
+
+      manualCounts.processed =
+        automaticCounts.processed;
+
+    }
 
     const [entries] = await connection.query(
       `
@@ -3216,6 +3395,9 @@ const getProjectDailySummary = async (req, res) => {
     const useManualCounts =
       productionDate >= MANUAL_COUNTS_FROM;
 
+    const useAutomaticCounts =
+      productionDate >= AUTO_COUNTS_FROM;
+
     const extractedDocuments = useManualCounts
       ? Number(rows[0]?.extractedDocuments || 0)
       : 0;
@@ -3275,26 +3457,28 @@ const getProjectDailySummary = async (req, res) => {
 
         const reviewedCompleted =
           Number(directIndexer?.completed || 0) +
-          Number(mappedIndexer?.completed || 0);
-
-        // Calculate reviewed Indexer processed batches.
+          (
+            useAutomaticCounts
+              ? 0
+              : Number(mappedIndexer?.completed || 0)
+          );
 
         const reviewedBatchesProcessed =
           Number(directIndexer?.batchesProcessed || 0) +
-          Number(mappedIndexer?.batchesProcessed || 0);
-
-        // Has Team Lead submitted a manual document count?
-        // NULL means not submitted.
-        // Zero is a valid submitted count.
+          (
+            useAutomaticCounts
+              ? 0
+              : Number(mappedIndexer?.batchesProcessed || 0)
+          );
 
         const hasManualCompleted =
           useManualCounts &&
+          !useAutomaticCounts &&
           daily?.manualCompleted != null;
-
-        // Has Team Lead submitted a manual batch count?
 
         const hasManualBatches =
           useManualCounts &&
+          !useAutomaticCounts &&
           daily?.manualBatchesProcessed != null;
 
         // Before Team Lead submission:
