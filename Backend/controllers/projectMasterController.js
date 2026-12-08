@@ -1239,7 +1239,10 @@ const deleteProject = async (req, res) => {
       `
       SELECT
         u.user_id,
-        r.code AS role_code
+        CASE LOWER(TRIM(r.code))
+    WHEN 'administrator' THEN 'admin'
+    ELSE LOWER(TRIM(r.code))
+END AS role_code
       FROM users u
       INNER JOIN role r
         ON r.role_id = u.role_id
