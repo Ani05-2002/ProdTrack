@@ -9,6 +9,8 @@ const { getAppSetting } = require("../utils/appSettings");
 
 const { sendError } = require("../utils/httpError");
 
+const { checkNetworkAccess } = require("../utils/networkAccess");
+
 // Maps database role codes to existing application role permissions.
 const roleKeyMap = {
   // Existing Indexer role.
@@ -314,6 +316,30 @@ const login = async (req, res) => {
         message: "Invalid user role",
       });
     }
+
+    // ======================================================
+// OFFICE NETWORK ACCESS RESTRICTION
+// ======================================================
+
+const networkAccess = await checkNetworkAccess(
+  req,
+  user.user_id
+);
+
+if (!networkAccess.allowed) {
+  await recordLoginEvent({
+    req,
+    userId: user.user_id,
+    usernameTried: email,
+    success: false,
+  });
+
+  return res.status(networkAccess.status).json({
+    success: false,
+    code: networkAccess.code,
+    message: networkAccess.message,
+  });
+}
 
     let sessionTimeoutMinutes = 30;
     try {

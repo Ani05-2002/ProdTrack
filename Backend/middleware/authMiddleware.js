@@ -1,6 +1,8 @@
-
 const jwt = require("jsonwebtoken");
-const db = require("../config/db");
+
+const {
+  checkNetworkAccess
+} = require("../utils/networkAccess");
 
 const authenticate = async (req, res, next) => {
   try {
@@ -21,6 +23,7 @@ const authenticate = async (req, res, next) => {
     }
 
     const token = authHeader.slice(7);
+
     const decoded = jwt.verify(
       token,
       process.env.JWT_SECRET
@@ -28,37 +31,46 @@ const authenticate = async (req, res, next) => {
 
     const userId = Number(decoded.id);
 
-    if (!Number.isSafeInteger(userId) || userId <= 0) {
+    if (
+      !Number.isSafeInteger(userId) ||
+      userId <= 0
+    ) {
       return res.status(401).json({
         success: false,
         message: "Invalid user session",
       });
     }
 
-    const [users] = await db.query(
-      `
-        SELECT status, deleted_at
-        FROM users
-        WHERE user_id = ?
-        LIMIT 1
-      `,
-      [userId]
+    // ==================================================
+    // VERIFY ACCOUNT STATUS AND OFFICE NETWORK ACCESS
+    // ==================================================
+
+    const networkAccess = await checkNetworkAccess(
+      req,
+      userId
     );
 
-    if (
-      users.length === 0 ||
-      users[0].status !== "active" ||
-      users[0].deleted_at !== null
-    ) {
-      return res.status(401).json({
+    if (!networkAccess.allowed) {
+
+      res.set("Cache-Control", "no-store");
+
+      return res.status(
+        networkAccess.status
+      ).json({
         success: false,
-        message: "Your account is inactive or deleted",
+        code: networkAccess.code,
+        message: networkAccess.message,
       });
     }
 
+    // Continue existing authenticated request.
+
     req.user = decoded;
+
     next();
+
   } catch (error) {
+
     if (
       error.name === "JsonWebTokenError" ||
       error.name === "TokenExpiredError"

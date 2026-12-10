@@ -17,7 +17,7 @@ import {
   Typography,
 } from "@mui/material";
 import CorePageShell from "../components/CorePageShell.jsx";
-
+import NetworkAccessControl from "../components/NetworkAccessControl.jsx";
 const fieldSx = {
   width: "100%",
   height: 42,
@@ -100,119 +100,130 @@ function SelectSetting({
 export default function Settings() {
   const toast = useToast();
   const [saved, setSaved] = useState(false);
-  
+
   const [saving, setSaving] =
-  useState(false);
+    useState(false);
 
-const [settings, setSettings] =
-  useState({
-    auth_method: "both",
-    password_reset: "self_service",
-    session_timeout_minutes: "30",
-    productivity_base_metric:
-      "documents_completed",
-    productivity_exclude_approved_leave:
-      "1",
-    productivity_formula:
-      "completed / (received * available_hours) * 100",
-  });
+  const [settings, setSettings] =
+    useState({
+      auth_method: "both",
+      password_reset: "self_service",
+      session_timeout_minutes: "30",
+      productivity_base_metric:
+        "documents_completed",
+      productivity_exclude_approved_leave:
+        "1",
+      productivity_formula:
+        "completed / (received * available_hours) * 100",
+    });
 
-const [
-  notificationSettings,
-  setNotificationSettings,
-] = useState([]);
+  const [
+    notificationSettings,
+    setNotificationSettings,
+  ] = useState([]);
 
-useEffect(() => {
-  const loadSettings = async () => {
+  useEffect(() => {
+    const loadSettings = async () => {
+      try {
+        const data = await apiRequest(
+          "/settings"
+        );
+
+        setSettings((current) => ({
+          ...current,
+          ...(data.settings || {}),
+        }));
+
+        setNotificationSettings(
+          data.notifications || []
+        );
+      } catch (error) {
+        console.error(
+          "Load Settings Error:",
+          error
+        );
+
+        toast.error(error.message);
+      }
+    };
+
+    loadSettings();
+  }, [toast]);
+
+  const updateSetting = (key, value) => {
+    setSettings((current) => ({
+      ...current,
+      [key]: value,
+    }));
+  };
+
+  const updateNotification = (
+    code,
+    isEnabled
+  ) => {
+    setNotificationSettings(
+      (current) =>
+        current.map((notification) =>
+          notification.code === code
+            ? {
+              ...notification,
+              isEnabled,
+            }
+            : notification
+        )
+    );
+  };
+
+  const handleSave = async () => {
+    if (saving) return;
+
     try {
+      setSaving(true);
+
       const data = await apiRequest(
-        "/settings"
+        "/settings",
+        {
+          method: "PATCH",
+
+          body: JSON.stringify({
+            settings: {
+              auth_method: settings.auth_method,
+              password_reset: settings.password_reset,
+              session_timeout_minutes:
+                settings.session_timeout_minutes,
+              productivity_base_metric:
+                settings.productivity_base_metric,
+              productivity_exclude_approved_leave:
+                settings.productivity_exclude_approved_leave,
+              productivity_formula:
+                settings.productivity_formula,
+            },
+
+            notifications:
+              notificationSettings.map(
+                (notification) => ({
+                  code: notification.code,
+                  isEnabled:
+                    notification.isEnabled,
+                })
+              ),
+          }),
+        }
       );
 
-      setSettings((current) => ({
-        ...current,
-        ...(data.settings || {}),
-      }));
-
-      setNotificationSettings(
-        data.notifications || []
-      );
+      setSaved(true);
+      console.log(data.message);
     } catch (error) {
       console.error(
-        "Load Settings Error:",
+        "Save Settings Error:",
         error
       );
 
       toast.error(error.message);
+    } finally {
+      setSaving(false);
     }
   };
-
-  loadSettings();
-}, [toast]);
-
-const updateSetting = (key, value) => {
-  setSettings((current) => ({
-    ...current,
-    [key]: value,
-  }));
-};
-
-const updateNotification = (
-  code,
-  isEnabled
-) => {
-  setNotificationSettings(
-    (current) =>
-      current.map((notification) =>
-        notification.code === code
-          ? {
-              ...notification,
-              isEnabled,
-            }
-          : notification
-      )
-  );
-};
-
-const handleSave = async () => {
-  if (saving) return;
-
-  try {
-    setSaving(true);
-
-    const data = await apiRequest(
-      "/settings",
-      {
-        method: "PATCH",
-
-        body: JSON.stringify({
-          settings,
-
-          notifications:
-            notificationSettings.map(
-              (notification) => ({
-                code: notification.code,
-                isEnabled:
-                  notification.isEnabled,
-              })
-            ),
-        }),
-      }
-    );
-
-    setSaved(true);
-    console.log(data.message);
-  } catch (error) {
-    console.error(
-      "Save Settings Error:",
-      error
-    );
-
-    toast.error(error.message);
-  } finally {
-    setSaving(false);
-  }
-};
 
   return (
     <>
@@ -221,10 +232,10 @@ const handleSave = async () => {
         title="Settings"
         description="Authentication, notifications and productivity formula configuration."
         actionLabel={
-            saving ? "Saving..." : "Save"
-          }
-          actionIcon={null}
-          actionHandler={handleSave}
+          saving ? "Saving..." : "Save"
+        }
+        actionIcon={null}
+        actionHandler={handleSave}
       >
         <Box
           sx={{
@@ -360,65 +371,78 @@ const handleSave = async () => {
                 ]}
               />
               <Box>
-                <Typography sx={{ color: "#526581", fontSize: 12, mb: 0.6 }}>
+                <Typography
+                  sx={{
+                    color: "#526581",
+                    fontSize: 12,
+                    mb: 0.6,
+                  }}
+                >
                   Formula
                 </Typography>
-               value={
-                    settings.productivity_formula
-                  }
+
+                <TextField
+                  fullWidth
+                  size="small"
+                  value={settings.productivity_formula}
                   onChange={(event) =>
                     updateSetting(
                       "productivity_formula",
                       event.target.value
                     )
                   }
+                />
               </Box>
             </Box>
           </SettingsCard>
         </Box>
         <SettingsCard title="Email notifications">
           <Box sx={{ display: "grid" }}>
-           {notificationSettings.map(
-            (notification) => (
-              <FormControlLabel
-                key={notification.code}
-                sx={{
-                  m: 0,
-                  minHeight: 39,
-                  borderBottom:
-                    "1px solid #e3e8ef",
-                }}
-                control={
-                  <Checkbox
-                    size="small"
-                    checked={
-                      notification.isEnabled
-                    }
-                    onChange={(event) =>
-                      updateNotification(
-                        notification.code,
-                        event.target.checked
-                      )
-                    }
-                  />
-                }
-                label={
-                  <Typography
-                    sx={{
-                      fontSize: 13,
-                      color: "#10233d",
-                    }}
-                  >
-                    {notification.name}
-                    {" · "}
-                    {notification.channel}
-                  </Typography>
-                }
-              />
-            )
-          )}
+            {notificationSettings.map(
+              (notification) => (
+                <FormControlLabel
+                  key={notification.code}
+                  sx={{
+                    m: 0,
+                    minHeight: 39,
+                    borderBottom:
+                      "1px solid #e3e8ef",
+                  }}
+                  control={
+                    <Checkbox
+                      size="small"
+                      checked={
+                        notification.isEnabled
+                      }
+                      onChange={(event) =>
+                        updateNotification(
+                          notification.code,
+                          event.target.checked
+                        )
+                      }
+                    />
+                  }
+                  label={
+                    <Typography
+                      sx={{
+                        fontSize: 13,
+                        color: "#10233d",
+                      }}
+                    >
+                      {notification.name}
+                      {" · "}
+                      {notification.channel}
+                    </Typography>
+                  }
+                />
+              )
+            )}
           </Box>
         </SettingsCard>
+
+        {/* OFFICE NETWORK ACCESS CONTROL */}
+        <NetworkAccessControl />
+
       </CorePageShell>
 
       <Snackbar

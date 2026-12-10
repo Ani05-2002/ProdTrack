@@ -171,8 +171,20 @@ export default function SignIn({ onLogin }) {
         onLogin(data.user);
       }
     } catch (error) {
+
+      // The global network event handles this error.
+
+      if (error.code === "NETWORK_ACCESS_DENIED") {
+        setPassword("");
+        return;
+      }
+
       console.error("Login error:", error);
-      toast.error(error.message || "Login failed");
+
+      toast.error(
+        error.message || "Login failed"
+      );
+
     } finally {
       setSubmitting(false);
     }

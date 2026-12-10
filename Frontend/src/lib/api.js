@@ -2,6 +2,7 @@ const API_URL = (
   import.meta.env.VITE_API_URL || "https://api.prod.kavyaconsultancy.com/api"
 ).replace(/\/+$/, "");
 const AUTH_EVENT = "prodtrack:unauthorized";
+const NETWORK_ACCESS_EVENT = "prodtrack:network-access-denied";
 
 const getToken = () =>
   localStorage.getItem("prodtrackToken") ||
@@ -64,6 +65,62 @@ const buildErrorMessage = (response, data) => {
   return `API request failed (HTTP ${response.status})`;
 };
 
+// ======================================================
+// HANDLE AUTHENTICATION AND NETWORK ACCESS ERRORS
+// ======================================================
+
+export const handleApiError = (response, data, token, endpoint) => {
+
+  const error = new Error(
+    buildErrorMessage(response, data)
+  );
+
+  error.status = response.status;
+  error.code = data?.code;
+
+  // Ignore session events from outdated requests.
+  const currentToken = getToken();
+
+  const isCurrentSession =
+    currentToken === token;
+
+  // Office network access restriction.
+
+  if (
+    response.status === 403 &&
+    data?.code === "NETWORK_ACCESS_DENIED"
+  ) {
+    if (
+      isCurrentSession &&
+      (token || endpoint === "/auth/login")
+    ) {
+      clearAuthStorage();
+
+      window.dispatchEvent(
+        new Event(NETWORK_ACCESS_EVENT)
+      );
+    }
+
+    return error;
+  }
+
+  // Preserve existing expired session handling.
+
+  if (
+    response.status === 401 &&
+    token &&
+    isCurrentSession
+  ) {
+    clearAuthStorage();
+
+    window.dispatchEvent(
+      new Event(AUTH_EVENT)
+    );
+  }
+
+  return error;
+};
+
 export const apiRequest = async (endpoint, options = {}) => {
   const token = getToken();
   const isFormData = options.body instanceof FormData;
@@ -107,12 +164,12 @@ export const apiRequest = async (endpoint, options = {}) => {
   const data = await readResponseBody(response);
 
   if (!response.ok) {
-    if (response.status === 401 && token) {
-      clearAuthStorage();
-      window.dispatchEvent(new Event(AUTH_EVENT));
-    }
-
-    throw new Error(buildErrorMessage(response, data));
+    throw handleApiError(
+      response,
+      data,
+      token,
+      endpoint
+    );
   }
 
   return data;
@@ -141,21 +198,15 @@ export const apiDownload = async (endpoint) => {
     );
 
     if (!response.ok) {
-      if (response.status === 401 && token) {
-        clearAuthStorage();
+  const data = await readResponseBody(response);
 
-        window.dispatchEvent(
-          new Event(AUTH_EVENT)
-        );
-      }
-
-      const data = await readResponseBody(response);
-
-      throw new Error(
-        buildErrorMessage(response, data) ||
-        "Failed to download file"
-      );
-    }
+  throw handleApiError(
+    response,
+    data,
+    token,
+    endpoint
+  );
+}
 
     // Return the authenticated file as a Blob.
     return await response.blob();
@@ -180,7 +231,10 @@ export const apiDownload = async (endpoint) => {
   }
 };
 
-
-export { API_URL, AUTH_EVENT };
+export {
+  API_URL,
+  AUTH_EVENT,
+  NETWORK_ACCESS_EVENT
+};
 
 export default apiRequest;

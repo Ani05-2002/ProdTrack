@@ -111,8 +111,10 @@ const {
 } = require("./Jobs/dailyWorkDocumentCleanupJob");
 const dailyWorkDocumentRoutes = require("./routes/dailyWorkDocumentRoutes");
 
+const networkAccessRoutes = require("./routes/networkAccessRoutes");
 
-app.set("trust proxy", 1);
+
+app.set("trust proxy", passenger ? 1 : false);
 
 // CORS configuration
 const ALLOWED_ORIGINS = [
@@ -188,6 +190,58 @@ app.get("/", (req, res) => {
     message: "ProdTrack Backend API is running",
   });
 });
+
+// ======================================================
+// TEMPORARY ADMIN NETWORK IP VERIFICATION
+// ======================================================
+
+app.get(
+  "/api/network/ip-check",
+  require("./middleware/authMiddleware"),
+  async (req, res) => {
+    res.set("Cache-Control", "no-store");
+
+    try {
+      const [users] = await db.execute(
+        `
+        SELECT u.user_id
+        FROM users u
+        INNER JOIN role r
+          ON r.role_id = u.role_id
+        WHERE u.user_id = ?
+          AND u.status = 'active'
+          AND LOWER(TRIM(r.code))
+              IN ('admin', 'administrator')
+        LIMIT 1
+        `,
+        [req.user?.id || 0]
+      );
+
+      if (!users.length) {
+        return res.status(403).json({
+          success: false,
+          message: "Administrator access required."
+        });
+      }
+
+      return res.json({
+        success: true,
+        clientIp: req.ip,
+        socketIp: req.socket.remoteAddress,
+        forwardedFor: req.get("x-forwarded-for") || null,
+        realIp: req.get("x-real-ip") || null,
+        trustedIps: req.ips
+      });
+
+    } catch (error) {
+      return res.status(500).json({
+        success: false,
+        message: "Unable to verify network IP."
+      });
+    }
+  }
+);
+
 
 app.get("/api/health/live", (req, res) => {
   res.json({
@@ -267,6 +321,7 @@ app.use("/api/core-team", coreTeamAssignmentMatrixRoutes);
 app.use("/api/indexer/corrections", indexerCorrectionRoutes);
 app.use("/api/compliance", complianceRoutes);
 app.use("/api/audit-logs", auditLogRoutes);
+app.use("/api/admin/network-access", networkAccessRoutes);
 app.use("/api/admin", adminLockingRulesRoutes);
 app.use("/api/settings", settingsRoutes);
 app.use("/api/admin", adminDashboardRoutes);

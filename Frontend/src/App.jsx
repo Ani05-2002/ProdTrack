@@ -4,12 +4,17 @@ import {
   useState,
 } from "react";
 import SignIn from "./components/SignIn.jsx";
+import NetworkAccessDenied from "./components/NetworkAccessDenied.jsx";
 import GuideUpdateModal from "./components/GuideUpdateModal.jsx";
 import DashboardLayout from "./Layouts/DashboardLayout.jsx";
 import AppRoutes from "./routes/AppRoutes.jsx";
 import PublicRecruitmentForm from "./pages/public/PublicRecruitmentForm.jsx";
 import { useToast } from "./components/ToastProvider.jsx";
-import { apiRequest, AUTH_EVENT } from "./lib/api.js";
+import {
+  apiRequest,
+  AUTH_EVENT,
+  NETWORK_ACCESS_EVENT
+} from "./lib/api.js";
 
 const getStoredUser = () => {
   const storedUser =
@@ -48,6 +53,8 @@ export default function App() {
 function AuthenticatedApp() {
   const [user, setUser] = useState(getStoredUser);
   const [page, setPage] = useState("dashboard");
+  const [networkAccessDenied, setNetworkAccessDenied] =
+    useState(false);
   // Stores extra information passed while navigating, such as the selected project.
   const [navigationData, setNavigationData] = useState(null);
   // Stores the exact item selected from the global search.
@@ -82,9 +89,12 @@ function AuthenticatedApp() {
   }, []);
 
   const login = (authenticatedUser) => {
+
+    setNetworkAccessDenied(false);
+
     setUser(authenticatedUser);
     setPage("dashboard");
-    // Trigger the pending-guide fetch only for indexers.
+
     if (authenticatedUser?.roleKey === "indexer") {
       fetchPendingGuide();
     }
@@ -108,6 +118,8 @@ function AuthenticatedApp() {
     setUser(null);
     setPage("dashboard");
     setPendingGuide(null);
+    setNavigationData(null);
+    setSearchSelection(null);
   }, []);
 
 
@@ -123,6 +135,35 @@ function AuthenticatedApp() {
       window.removeEventListener(AUTH_EVENT, handleUnauthorized);
     };
   }, [logout, toast]);
+
+  // ======================================================
+  // HANDLE UNAUTHORIZED OFFICE NETWORK
+  // ======================================================
+
+  useEffect(() => {
+
+    const handleNetworkAccessDenied = () => {
+
+      // Clear the employee's existing session.
+      logout();
+
+      // Replace the application with restricted screen.
+      setNetworkAccessDenied(true);
+    };
+
+    window.addEventListener(
+      NETWORK_ACCESS_EVENT,
+      handleNetworkAccessDenied
+    );
+
+    return () => {
+      window.removeEventListener(
+        NETWORK_ACCESS_EVENT,
+        handleNetworkAccessDenied
+      );
+    };
+
+  }, [logout]);
 
   useEffect(() => {
     if (!user) {
@@ -195,7 +236,25 @@ function AuthenticatedApp() {
     };
   }, [user, logout]);
 
-  if (!user) return <SignIn onLogin={login} />;
+  // ======================================================
+  // NETWORK ACCESS RESTRICTED SCREEN
+  // ======================================================
+
+  if (networkAccessDenied) {
+    return (
+      <NetworkAccessDenied
+        onRetry={() => {
+          setNetworkAccessDenied(false);
+        }}
+      />
+    );
+  }
+
+  // Existing login screen.
+
+  if (!user) {
+    return <SignIn onLogin={login} />;
+  }
 
   return (
     <>
@@ -207,11 +266,11 @@ function AuthenticatedApp() {
       >
         <AppRoutes
           user={user} currentPage={page}
-           onNavigate={handleNavigate}
+          onNavigate={handleNavigate}
           onReviewGuide={fetchPendingGuide}
-          searchSelection={searchSelection} 
+          searchSelection={searchSelection}
           navigationData={navigationData}
-          />
+        />
       </DashboardLayout>
 
       {user.roleKey === "indexer" && (

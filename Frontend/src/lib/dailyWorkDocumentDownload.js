@@ -1,5 +1,7 @@
-
-import { API_URL } from "./api.js";
+import {
+    API_URL,
+    handleApiError
+} from "./api.js";
 
 // ======================================================
 // AUTHENTICATED STREAMING DOWNLOAD
@@ -14,15 +16,23 @@ const downloadToDisk = async ({
     const token =
         localStorage.getItem("prodtrackToken") ||
         sessionStorage.getItem("prodtrackToken");
+    // ==============================================
+    // AUTHENTICATION AND OFFICE NETWORK RESTRICTION
+    // ==============================================
 
-    if (!token) {
+    if (
+        response.status === 401 ||
+        response.status === 403
+    ) {
 
-        throw new Error(
-            "Session expired. Please login again."
+        throw handleApiError(
+            response,
+            data,
+            token,
+            endpoint
         );
 
     }
-
     // Avoid loading large files into browser memory.
 
     if (
@@ -102,11 +112,20 @@ const downloadToDisk = async ({
                 );
 
             }
+            // ==============================================
+            // AUTHENTICATION AND OFFICE NETWORK RESTRICTION
+            // ==============================================
 
-            if (response.status === 403) {
+            if (
+                response.status === 401 ||
+                response.status === 403
+            ) {
 
-                throw new Error(
-                    "You do not have permission to download these documents."
+                throw handleApiError(
+                    response,
+                    data,
+                    token,
+                    endpoint
                 );
 
             }
@@ -193,7 +212,7 @@ const downloadToDisk = async ({
         ) {
 
             await response.body.cancel()
-                .catch(() => {});
+                .catch(() => { });
 
         }
 

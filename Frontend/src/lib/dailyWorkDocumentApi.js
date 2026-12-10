@@ -1,5 +1,8 @@
 
-import { API_URL } from "./api.js";
+import {
+    API_URL,
+    handleApiError
+} from "./api.js";
 
 const MAX_FILE_SIZE = 200 * 1024 * 1024;
 
@@ -130,9 +133,11 @@ export const uploadDailyWorkDocument = (
 
             cleanup();
 
-            const error = new Error(message);
+            const error = message instanceof Error
+                ? message
+                : new Error(message);
 
-            error.status = status;
+            error.status = error.status || status;
 
             reject(error);
 
@@ -234,12 +239,25 @@ export const uploadDailyWorkDocument = (
 
             }
 
-            if (xhr.status === 401) {
+            // ==============================================
+            // AUTHENTICATION AND OFFICE NETWORK RESTRICTION
+            // ==============================================
 
-                fail(
-                    "Session expired. Please login again.",
-                    401
+            if (
+                xhr.status === 401 ||
+                xhr.status === 403
+            ) {
+
+                if (settled) return;
+
+                const error = handleApiError(
+                    { status: xhr.status },
+                    data,
+                    token,
+                    "/daily-work-documents/upload"
                 );
+
+                fail(error, xhr.status);
 
                 return;
 
