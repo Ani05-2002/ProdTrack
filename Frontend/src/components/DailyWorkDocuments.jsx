@@ -9,7 +9,8 @@ import {
     Alert,
     IconButton,
     Chip,
-    LinearProgress
+    LinearProgress,
+    TextField
 } from "@mui/material";
 
 import CloudUploadRoundedIcon from
@@ -35,6 +36,12 @@ import apiRequest from "../lib/api.js";
 const MAX_FILE_SIZE = 200 * 1024 * 1024;
 
 const MAX_CONCURRENT_UPLOADS = 2;
+
+const getTodayIST = () => {
+    return new Date(
+        Date.now() + 330 * 60 * 1000
+    ).toISOString().slice(0, 10);
+};
 
 const ALLOWED_EXTENSIONS = new Set([
     ".pdf",
@@ -118,6 +125,8 @@ export default function DailyWorkDocuments() {
 
     const [documentsPage, setDocumentsPage] = useState(1);
 
+    const [documentsDate, setDocumentsDate] = useState(getTodayIST);
+
     const [documentsHasMore, setDocumentsHasMore] = useState(false);
 
 
@@ -139,7 +148,7 @@ export default function DailyWorkDocuments() {
             try {
 
                 const response = await apiRequest(
-                    `/daily-work-documents/my?page=${documentsPage}&pageSize=10`
+                    `/daily-work-documents/my?date=${encodeURIComponent(documentsDate)}&page=${documentsPage}&pageSize=10`
                 );
 
                 if (!response.success) {
@@ -190,7 +199,7 @@ export default function DailyWorkDocuments() {
 
         };
 
-    }, [documentsReload, documentsPage]);
+    }, [documentsReload, documentsPage, documentsDate]);
 
 
     // ==================================================
@@ -605,7 +614,11 @@ export default function DailyWorkDocuments() {
                     )
                 );
 
+
+
                 // Refresh uploaded documents from MySQL.
+
+                setDocumentsDate(getTodayIST());
 
                 setDocumentsPage(1);
 
@@ -1106,16 +1119,56 @@ export default function DailyWorkDocuments() {
                 }}
             >
 
-                <Typography
+                <Box
                     sx={{
-                        fontSize: 14,
-                        fontWeight: 700,
-                        color: "#10243e",
-                        mb: 1.5
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        flexWrap: "wrap",
+                        gap: 2,
+                        mb: 2
                     }}
                 >
-                    Uploaded Documents
-                </Typography>
+                    <Typography
+                        sx={{
+                            fontSize: 14,
+                            fontWeight: 700,
+                            color: "#10243e"
+                        }}
+                    >
+                        Uploaded Documents
+                    </Typography>
+
+                    <Box
+                        sx={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 1.5
+                        }}
+                    >
+                        <TextField
+                            type="date"
+                            label="Select Date"
+                            size="small"
+                            value={documentsDate}
+                            onChange={(event) => {
+                                setDocumentsDate(
+                                    event.target.value || getTodayIST()
+                                );
+                                setDocumentsPage(1);
+                            }}
+                            InputLabelProps={{
+                                shrink: true
+                            }}
+                            inputProps={{
+                                max: getTodayIST()
+                            }}
+                            sx={{
+                                width: 180
+                            }}
+                        />
+                    </Box>
+                </Box>
 
                 {documentsLoading ? (
 
@@ -1156,7 +1209,7 @@ export default function DailyWorkDocuments() {
                             py: 1
                         }}
                     >
-                        No documents uploaded yet.
+                        No documents uploaded on the selected date.
                     </Typography>
 
                 ) : (

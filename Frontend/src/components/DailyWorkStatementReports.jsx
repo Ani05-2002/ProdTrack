@@ -16,6 +16,7 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  TablePagination,
 } from "@mui/material";
 
 import VisibilityRoundedIcon from "@mui/icons-material/VisibilityRounded";
@@ -233,6 +234,10 @@ export default function DailyWorkStatementReports({
   const [search, setSearch] =
     useState("");
 
+  // Daily Work Statements pagination
+  const [page, setPage] = useState(0);
+  const ROWS_PER_PAGE = 10;
+
   const [report, setReport] =
     useState(null);
 
@@ -294,6 +299,7 @@ export default function DailyWorkStatementReports({
     setError("");
     setReport(null);
     setSelectedId(null);
+    setPage(0);
 
     async function loadReports() {
       try {
@@ -334,6 +340,14 @@ export default function DailyWorkStatementReports({
             );
 
             if (matchingRow) {
+
+              const matchingIndex = (
+                data.statements || []
+              ).indexOf(matchingRow);
+
+              setPage(
+                Math.floor(matchingIndex / ROWS_PER_PAGE)
+              );
               // Opens the existing read-only WorkbookViewer.
 
               setSelectedId(
@@ -387,6 +401,10 @@ export default function DailyWorkStatementReports({
       )
   );
 
+  const paginatedRows = rows.slice(
+    page * ROWS_PER_PAGE,
+    (page + 1) * ROWS_PER_PAGE
+  );
   const summary = report?.summary;
 
 
@@ -553,10 +571,10 @@ export default function DailyWorkStatementReports({
 
             value={search}
 
-            onChange={(e) =>
-              setSearch(e.target.value)
-            }
-
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(0);
+            }}
             placeholder="Enter employee name"
           />
 
@@ -687,7 +705,7 @@ export default function DailyWorkStatementReports({
               {/* EMPLOYEE RECORDS */}
 
               <TableBody>
-                {rows.map((row) => (
+                {paginatedRows.map((row) => (
                   <TableRow
                     hover
                     key={row.userId}
@@ -783,6 +801,42 @@ export default function DailyWorkStatementReports({
 
             </Table>
           </TableContainer>
+        )}
+
+        {/* DAILY WORK STATEMENTS PAGINATION */}
+
+        {!loading && !error && rows.length > 0 && (
+          <TablePagination
+            component="div"
+            count={rows.length}
+            page={page}
+            rowsPerPage={ROWS_PER_PAGE}
+            rowsPerPageOptions={[10]}
+            onPageChange={(_, newPage) => {
+              setPage(newPage);
+            }}
+            sx={{
+              borderTop: "1px solid #e5e7eb",
+
+              "& .MuiTablePagination-displayedRows": {
+                fontSize: 13,
+                color: "#6A7585",
+                fontWeight: 500,
+              },
+
+              "& .MuiTablePagination-actions button": {
+                border: "1px solid #dbe3ec",
+                borderRadius: "6px",
+                padding: "4px",
+                marginLeft: "8px",
+                color: "#3169e8",
+              },
+
+              "& .MuiTablePagination-actions button.Mui-disabled": {
+                color: "#b0b8c5",
+              },
+            }}
+          />
         )}
       </Paper>
 

@@ -10,6 +10,9 @@ const authenticate = require(
 const {
     getBreakConfiguration,
     saveBreakConfiguration,
+    saveBulkBreakConfiguration,
+    getBulkExistingBreaks,
+    deactivateBulkBreaks,
 
     getMyTimerStatus,
     startWork,
@@ -49,6 +52,27 @@ router.get(
 // ======================================================
 // BREAK CONFIGURATION — MANAGEMENT
 // ======================================================
+
+// Bulk break configuration.
+
+router.post(
+    "/break-config/bulk",
+    saveBulkBreakConfiguration
+);
+
+// Get existing break configurations.
+
+router.post(
+    "/break-config/bulk/existing",
+    getBulkExistingBreaks
+);
+
+// Remove selected break configurations.
+
+router.post(
+    "/break-config/bulk/deactivate",
+    deactivateBulkBreaks
+);
 
 router.get(
     "/break-config/:userId",

@@ -114,7 +114,14 @@ const dailyWorkDocumentRoutes = require("./routes/dailyWorkDocumentRoutes");
 const networkAccessRoutes = require("./routes/networkAccessRoutes");
 
 
-app.set("trust proxy", passenger ? 1 : false);
+// Trust only the immediate local reverse proxy.
+app.set("trust proxy", (ip, hop) => {
+  return hop === 0 && (
+    ip === "127.0.0.1" ||
+    ip === "::1" ||
+    ip === "::ffff:127.0.0.1"
+  );
+});
 
 // CORS configuration
 const ALLOWED_ORIGINS = [

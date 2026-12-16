@@ -8,6 +8,117 @@ const {
   saveBreaksForUser,
 } = require("./workTimeController");
 
+
+
+// ============================================================
+// USER MASTER ERROR RESPONSES
+// ============================================================
+
+const getAccountConflictMessage = (rows) => {
+  if (rows.length === 0) return null;
+
+  if (rows.every((row) => row.deleted_at != null)) {
+    return "These account details belong to a previously deleted user. Please contact the Administrator.";
+  }
+
+  const usernameExists = rows.some(
+    (row) => Number(row.username_match) === 1
+  );
+
+  const emailExists = rows.some(
+    (row) => Number(row.email_match) === 1
+  );
+
+  if (usernameExists && emailExists) {
+    return "Username and email already exist.";
+  }
+
+  if (usernameExists) {
+    return "Username already exists.";
+  }
+
+  if (emailExists) {
+    return "Email address already exists.";
+  }
+
+  return "User already exists.";
+};
+
+const sendUserSaveError = (res, error, action) => {
+  if (error.httpStatus) {
+    return res.status(error.httpStatus).json({
+      success: false,
+      message: error.message,
+    });
+  }
+
+  console.error(`${action} User Error:`, error);
+
+  let status = 500;
+  let message =
+    "Unable to save user details. Please contact the Administrator.";
+
+  switch (error.code) {
+    case "ER_DUP_ENTRY": {
+      status = 409;
+
+      const match = String(
+        error.sqlMessage || error.message || ""
+      ).match(/for key ['`"]([^'`"]+)['`"]\s*$/i);
+
+      const key = (match?.[1] || "")
+        .split(".")
+        .pop()
+        .toLowerCase();
+
+      if (key === "username") {
+        message = "Username already exists.";
+      } else if (key === "email") {
+        message = "Email address already exists.";
+      } else if (key === "emp_code") {
+        message = action === "Create"
+          ? "Employee ID already exists. Please try creating the user again."
+          : "Employee ID already exists.";
+      } else {
+        message =
+          "A record with the same details already exists. Please check the entered details.";
+      }
+
+      break;
+    }
+
+    case "ER_NO_REFERENCED_ROW_2":
+    case "ER_NO_REFERENCED_ROW":
+      status = 400;
+      message =
+        "Selected user details are no longer valid. Please refresh and check the role, department, shift, Team Lead or projects.";
+      break;
+
+    case "ER_DATA_TOO_LONG":
+    case "ER_WARN_DATA_OUT_OF_RANGE":
+    case "ER_TRUNCATED_WRONG_VALUE_FOR_FIELD":
+      status = 400;
+      message =
+        "One or more entered values are invalid or too long. Please check the form.";
+      break;
+
+    case "ER_LOCK_DEADLOCK":
+    case "ER_LOCK_WAIT_TIMEOUT":
+      status = 503;
+      message =
+        "The system is busy saving another change. Please try again.";
+      break;
+
+    default:
+      break;
+  }
+
+  return res.status(status).json({
+    success: false,
+    message,
+  });
+};
+
 // ============================================================
 // SHIFT MANAGEMENT
 // ============================================================
@@ -591,16 +702,36 @@ const createUser = async (req, res) => {
     //   });
     // }
     // Check whether the username or supplied email already exists.
+    // Check active, inactive and previously deleted users.
     const [existingUsers] = await db.query(
       `
-  SELECT user_id
+  SELECT
+    deleted_at,
+    (username = ?) AS username_match,
+    (? IS NOT NULL AND email = ?) AS email_match
   FROM users
   WHERE username = ?
      OR (? IS NOT NULL AND email = ?)
-  LIMIT 1
   `,
-      [username, normalizedEmail, normalizedEmail]
+      [
+        username,
+        normalizedEmail,
+        normalizedEmail,
+        username,
+        normalizedEmail,
+        normalizedEmail,
+      ]
     );
+
+    const conflictMessage =
+      getAccountConflictMessage(existingUsers);
+
+    if (conflictMessage) {
+      return res.status(409).json({
+        success: false,
+        message: conflictMessage,
+      });
+    }
 
     // --------------------------------------------------------
     // Validate Team Lead
@@ -832,10 +963,11 @@ const createUser = async (req, res) => {
       // Send the email without making the API wait for SMTP.
       void sendPasswordEmail({
         name,
+        username,
         email: normalizedEmail,
         password: actualPassword,
         passwordSource: "New User",
-        subject: "Your ProdTrack account password",
+        subject: "Welcome to ProdTrack - Your Login Credentials",
       })
         .then(() => {
           // Log successful email delivery after the operation finishes.
@@ -899,22 +1031,17 @@ const createUser = async (req, res) => {
 
   } catch (error) {
     if (connection) {
-      await connection.rollback();
-    }
-    if (error.httpStatus) {
-      return res.status(error.httpStatus).json({
-        success: false,
-        message: error.message,
-      });
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        console.error(
+          "Create User Rollback Error:",
+          rollbackError
+        );
+      }
     }
 
-    console.error("Create User Error:", error);
-
-    return res.status(500).json({
-      success: false,
-      message: "Failed to create user",
-      error: error.message,
-    });
+    return sendUserSaveError(res, error, "Create");
 
   } finally {
     if (connection) {
@@ -922,7 +1049,6 @@ const createUser = async (req, res) => {
     }
   }
 };
-
 
 // ============================================================
 // 5. UPDATE USER
@@ -1050,9 +1176,9 @@ const updateUser = async (req, res) => {
 
       // Prevents duplicate Employee IDs.
       if (duplicateEmployeeId.length > 0) {
-        return res.status(400).json({
+        return res.status(409).json({
           success: false,
-          message: "Employee ID already exists",
+          message: "Employee ID already exists.",
         });
       }
     }
@@ -1063,37 +1189,55 @@ const updateUser = async (req, res) => {
     // --------------------------------------------------------
 
     // Check whether another user already has the supplied email or username.
-    if (email || normalizedUsername !== undefined) {
+    // Check duplicate username and email when updating a user.
+    const emailToCheck =
+      email === undefined || email === null
+        ? null
+        : String(email).trim() || null;
+
+    const usernameToCheck =
+      normalizedUsername ?? null;
+
+    if (
+      emailToCheck !== null ||
+      usernameToCheck !== null
+    ) {
       const [duplicateRows] = await db.query(
         `
-    SELECT user_id
+    SELECT
+      deleted_at,
+      (? IS NOT NULL AND username = ?) AS username_match,
+      (? IS NOT NULL AND email = ?) AS email_match
     FROM users
     WHERE user_id <> ?
       AND (
-        (? IS NOT NULL AND email = ?)
-        OR
         (? IS NOT NULL AND username = ?)
+        OR (? IS NOT NULL AND email = ?)
       )
-    LIMIT 1
     `,
         [
+          usernameToCheck,
+          usernameToCheck,
+          emailToCheck,
+          emailToCheck,
           userId,
-          email || null,
-          email || null,
-          normalizedUsername || null,
-          normalizedUsername || null,
+          usernameToCheck,
+          usernameToCheck,
+          emailToCheck,
+          emailToCheck,
         ]
       );
 
-      // Reject usernames or emails already assigned to another user.
-      if (duplicateRows.length > 0) {
-        return res.status(400).json({
+      const conflictMessage =
+        getAccountConflictMessage(duplicateRows);
+
+      if (conflictMessage) {
+        return res.status(409).json({
           success: false,
-          message: "Email or username already exists",
+          message: conflictMessage,
         });
       }
     }
-
 
     // --------------------------------------------------------
     // Validate role
@@ -1406,32 +1550,90 @@ const updateUser = async (req, res) => {
         req.body.breaks
       );
     }
+    // Fetch the updated employee details only
+    // when a new password has been supplied.
+
+    let passwordEmailUser = null;
+
+    if (password) {
+      const [updatedUsers] = await connection.query(
+        `
+    SELECT
+      full_name,
+      username,
+      email
+    FROM users
+    WHERE user_id = ?
+    LIMIT 1
+    `,
+        [userId]
+      );
+
+      passwordEmailUser = updatedUsers[0] || null;
+    }
 
     await connection.commit();
 
+    // Send email only when the administrator
+    // has changed the employee's password.
+
+    let emailSent = null;
+
+    if (password) {
+      emailSent = false;
+
+      if (passwordEmailUser?.email) {
+        try {
+          const result = await sendPasswordEmail({
+            name: passwordEmailUser.full_name,
+            username: passwordEmailUser.username,
+            email: passwordEmailUser.email,
+            password,
+            passwordSource: "Administrator Reset",
+            subject: "Your ProdTrack account password was reset",
+          });
+
+          emailSent = result.accepted?.length > 0;
+
+          console.log(
+            "[EMAIL] Admin password reset:",
+            emailSent ? "Accepted" : "Not accepted",
+            result.messageId
+          );
+        } catch (emailError) {
+          console.error(
+            "[EMAIL] Admin password reset email failed:",
+            emailError.message
+          );
+        }
+      }
+    }
 
     return res.status(200).json({
       success: true,
-      message: "User updated successfully",
+
+      message: password
+        ? emailSent
+          ? "User updated successfully. Password email sent."
+          : "User updated successfully, but password email could not be sent."
+        : "User updated successfully",
+
+      emailSent,
     });
 
   } catch (error) {
     if (connection) {
-      await connection.rollback();
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        console.error(
+          "Update User Rollback Error:",
+          rollbackError
+        );
+      }
     }
-    if (error.httpStatus) {
-      return res.status(error.httpStatus).json({
-        success: false,
-        message: error.message,
-      });
-    }
-    console.error("Update User Error:", error);
 
-    return res.status(500).json({
-      success: false,
-      message: "Failed to update user",
-      error: error.message,
-    });
+    return sendUserSaveError(res, error, "Update");
 
   } finally {
     if (connection) {

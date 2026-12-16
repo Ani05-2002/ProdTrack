@@ -84,6 +84,15 @@ export default function IndexingGuide({
   // Stores all available indexing guides.
   const [guides, setGuides] = useState([]);
 
+  // Guide pagination
+  const [guidePage, setGuidePage] = useState(0);
+  const GUIDES_PER_PAGE = 5;
+
+  const paginatedGuides = guides.slice(
+    guidePage * GUIDES_PER_PAGE,
+    (guidePage + 1) * GUIDES_PER_PAGE
+  );
+
   // Main page loading and error states.
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -154,6 +163,7 @@ export default function IndexingGuide({
         if (!active) return;
 
         setGuides(items);
+        setGuidePage(0);
       } catch (err) {
         if (active) {
           setError(
@@ -588,7 +598,7 @@ export default function IndexingGuide({
 
           {/* DISPLAY ALL GUIDES ONE BY ONE */}
 
-          {guides.map((guide, index) => (
+          {paginatedGuides.map((guide, index) => (
             <Box key={guide.version_id}>
               {/* INDIVIDUAL GUIDE ROW */}
 
@@ -853,7 +863,7 @@ export default function IndexingGuide({
 
               {/* SEPARATOR BETWEEN GUIDES */}
 
-              {index < guides.length - 1 && (
+              {index < paginatedGuides.length - 1 && (
                 <Divider
                   sx={{
                     borderColor: "#e8ecf3",
@@ -862,9 +872,81 @@ export default function IndexingGuide({
               )}
             </Box>
           ))}
+
+          {/* GUIDE LIST PAGINATION */}
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "flex-end",
+              gap: 1.5,
+              px: 2,
+              py: 1.5,
+              borderTop: "1px solid #e5e7eb",
+            }}
+          >
+            <Typography
+              sx={{
+                fontSize: 13,
+                color: "#6A7585",
+                fontWeight: 500,
+              }}
+            >
+              {guidePage * GUIDES_PER_PAGE + 1}–
+              {Math.min(
+                (guidePage + 1) * GUIDES_PER_PAGE,
+                guides.length
+              )}{" "}
+              of {guides.length}
+            </Typography>
+
+            {/* PREVIOUS PAGE */}
+            <Button
+              variant="outlined"
+              size="small"
+              aria-label="Previous page"
+              disabled={guidePage === 0}
+              onClick={() =>
+                setGuidePage((p) => p - 1)
+              }
+              sx={{
+                minWidth: 32,
+                height: 30,
+                p: 0,
+                borderRadius: "6px",
+                fontSize: 18,
+              }}
+            >
+              ‹
+            </Button>
+
+            {/* NEXT PAGE */}
+            <Button
+              variant="outlined"
+              size="small"
+              aria-label="Next page"
+              disabled={
+                guidePage >=
+                Math.ceil(
+                  guides.length / GUIDES_PER_PAGE
+                ) - 1
+              }
+              onClick={() =>
+                setGuidePage((p) => p + 1)
+              }
+              sx={{
+                minWidth: 32,
+                height: 30,
+                p: 0,
+                borderRadius: "6px",
+                fontSize: 18,
+              }}
+            >
+              ›
+            </Button>
+          </Box>
         </Card>
       )}
-
       {/* ===================================================
           VERSION HISTORY DIALOG
       =================================================== */}

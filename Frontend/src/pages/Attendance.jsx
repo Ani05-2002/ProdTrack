@@ -12,7 +12,7 @@ import TableRow from "@mui/material/TableRow";
 
 import EventAvailableRoundedIcon from "@mui/icons-material/EventAvailableRounded";
 import BeachAccessRoundedIcon from "@mui/icons-material/BeachAccessRounded";
-import SchoolRoundedIcon from "@mui/icons-material/SchoolRounded";
+import AccessTimeRoundedIcon from "@mui/icons-material/AccessTimeRounded";
 import CalendarMonthRoundedIcon from "@mui/icons-material/CalendarMonthRounded";
 import AddRoundedIcon from "@mui/icons-material/AddRounded";
 import { useCallback, useEffect, useState } from "react";
@@ -164,6 +164,7 @@ function getStatusStyle(status) {
         color: "#b45309",
       };
 
+    case "Half Day":
     case "Training":
       return {
         backgroundColor: "#ede9fe",
@@ -196,6 +197,7 @@ export default function Attendance({ roleLabel = "Indexer", roleKey, }) {
   const [attendancePage, setAttendancePage] = useState(0);
   const [myLeavePage, setMyLeavePage] = useState(0);
   const ROWS_PER_PAGE = 10;
+  const LEAVE_ROWS_PER_PAGE = 5;
   const [leaveErrors, setLeaveErrors] = useState({
     leaveType: false,
     startDate: false,
@@ -208,104 +210,124 @@ export default function Attendance({ roleLabel = "Indexer", roleKey, }) {
   const [leaveError, setLeaveError] = useState("");
 
   const loadLeaveRequests = useCallback(async () => {
-  setLeaveLoading(true);
-  setLeaveError("");
+    setLeaveLoading(true);
+    setLeaveError("");
 
-  try {
-    const data = await apiRequest("/leave-requests/my");
+    try {
+      const data = await apiRequest("/leave-requests/my");
 
-    if (!data.success) {
-      throw new Error(data.message || "Failed to load leave requests");
+      if (!data.success) {
+        throw new Error(data.message || "Failed to load leave requests");
+      }
+
+      setLeaveRequests(data.requests || []);
+      setMyLeavePage(0);
+    } catch (error) {
+      setLeaveError(error.message || "Failed to load leave requests");
+    } finally {
+      setLeaveLoading(false);
     }
-
-    setLeaveRequests(data.requests || []);
-  } catch (error) {
-    setLeaveError(error.message || "Failed to load leave requests");
-  } finally {
-    setLeaveLoading(false);
-  }
-}, []);
+  }, []);
 
 
 
-useEffect(() => {
-  loadLeaveRequests();
-}, [loadLeaveRequests]);
+  useEffect(() => {
+    loadLeaveRequests();
+  }, [loadLeaveRequests]);
 
   const handleSubmitLeave = async () => {
-  if (leaveSaving) return;
+    if (leaveSaving) return;
 
-  const errors = {
-    leaveType: !leaveForm.leaveType,
-    startDate: !leaveForm.startDate,
-    endDate: !leaveForm.endDate,
-    dateRange: false,
-    reason: !leaveForm.reason.trim(),
-  };
+    const errors = {
+      leaveType: !leaveForm.leaveType,
+      startDate: !leaveForm.startDate,
+      endDate: !leaveForm.endDate,
+      dateRange: false,
+      reason: !leaveForm.reason.trim(),
+    };
 
-  if (!errors.startDate && !errors.endDate && leaveForm.startDate > leaveForm.endDate) {
-    errors.dateRange = true;
-  }
-
-  if (errors.leaveType || errors.startDate || errors.endDate || errors.dateRange || errors.reason) {
-    setLeaveErrors(errors);
-    return;
-  }
-
-  setLeaveErrors({ leaveType: false, startDate: false, endDate: false, dateRange: false, reason: false });
-  setLeaveSaving(true);
-
-  try {
-    const data = await apiRequest("/leave-requests", {
-      method: "POST",
-      body: JSON.stringify({
-        ...leaveForm,
-        reason: leaveForm.reason.trim(),
-      }),
-    });
-
-    if (!data.success) {
-      throw new Error(data.message || "Failed to submit leave request");
+    if (!errors.startDate && !errors.endDate) {
+      errors.dateRange =
+        leaveForm.startDate > leaveForm.endDate ||
+        (leaveForm.leaveType === "half_day" && leaveForm.startDate !== leaveForm.endDate);
     }
 
-    setLeaveOpen(false);
+    if (errors.leaveType || errors.startDate || errors.endDate || errors.dateRange || errors.reason) {
+      setLeaveErrors(errors);
+      return;
+    }
 
-    setLeaveForm({
-    leaveType: "planned_leave",
+    setLeaveErrors({ leaveType: false, startDate: false, endDate: false, dateRange: false, reason: false });
+    setLeaveSaving(true);
+
+    try {
+      const data = await apiRequest("/leave-requests", {
+        method: "POST",
+        body: JSON.stringify({
+          ...leaveForm,
+          reason: leaveForm.reason.trim(),
+        }),
+      });
+
+      if (!data.success) {
+        throw new Error(data.message || "Failed to submit leave request");
+      }
+
+      setLeaveOpen(false);
+
+      setLeaveForm({
+        leaveType: "planned_leave",
+        startDate: "",
+        endDate: "",
+        reason: "",
+      });
+
+      setLeaveErrors({ leaveType: false, startDate: false, endDate: false, dateRange: false, reason: false });
+
+      await loadLeaveRequests();
+
+      toast.success(
+        `Leave request #${data.leaveRequestId} submitted. Status: PENDING.`
+      );
+    } catch (error) {
+      toast.error(error.message || "Failed to submit leave request");
+    } finally {
+      setLeaveSaving(false);
+    }
+  };
+
+  const [leaveForm, setLeaveForm] = useState({
+    leaveType: "",
     startDate: "",
     endDate: "",
     reason: "",
   });
 
-  setLeaveErrors({ leaveType: false, startDate: false, endDate: false, dateRange: false, reason: false });
+  const handleLeaveChange = (event) => {
+    const { name, value } = event.target;
 
-  await loadLeaveRequests();
-
-  toast.success(
-    `Leave request #${data.leaveRequestId} submitted. Status: PENDING.`
-  );
-  } catch (error) {
-    toast.error(error.message || "Failed to submit leave request");
-  } finally {
-    setLeaveSaving(false);
-  }
-};
-
-    const [leaveForm, setLeaveForm] = useState({
-      leaveType: "",
-      startDate: "",
-      endDate: "",
-      reason: "",
-    });
-
-    const handleLeaveChange = (event) => {
-      const { name, value } = event.target;
-
-      setLeaveForm((current) => ({
+    setLeaveForm((current) => {
+      const updated = {
         ...current,
         [name]: value,
+      };
+
+      // Half Day leave covers only one date.
+      if (updated.leaveType === "half_day") {
+        updated.endDate = updated.startDate;
+      }
+
+      return updated;
+    });
+
+    if (name === "leaveType" || (name === "startDate" && leaveForm.leaveType === "half_day")) {
+      setLeaveErrors((prev) => ({
+        ...prev,
+        endDate: false,
+        dateRange: false,
       }));
-    };
+    }
+  };
 
   useEffect(() => {
     const loadAttendance = async () => {
@@ -459,15 +481,15 @@ useEffect(() => {
         </Button>
       </Box>
 
-        {summaryError && (
-          <Alert severity="error" sx={{ mt: 2 }}>
-            {summaryError}
-          </Alert>
-        )}
+      {summaryError && (
+        <Alert severity="error" sx={{ mt: 2 }}>
+          {summaryError}
+        </Alert>
+      )}
 
-        <Typography sx={{ mt: 2, color: "#6A7585", fontSize: 13 }}>
-          Summary for all recorded dates
-        </Typography>
+      <Typography sx={{ mt: 2, color: "#6A7585", fontSize: 13 }}>
+        Summary for all recorded dates
+      </Typography>
       {/* =================================================
           SUMMARY CARDS
       ================================================= */}
@@ -494,7 +516,11 @@ useEffect(() => {
             iconBg="#dcfce7"
             iconColor="#16a34a"
             label="Present days"
-            value={summary ? Number(summary.present_days) : "—"}
+            value={
+              summary?.present_days == null
+                ? "—"
+                : Number(summary.present_days)
+            }
           />
         </Grid>
 
@@ -516,7 +542,7 @@ useEffect(() => {
           />
         </Grid>
 
-        {/* TRAINING */}
+        {/* HALF DAYS TAKEN */}
 
         <Grid
           size={{
@@ -526,11 +552,15 @@ useEffect(() => {
           }}
         >
           <AttendanceCard
-            icon={<SchoolRoundedIcon />}
+            icon={<AccessTimeRoundedIcon />}
             iconBg="#ede9fe"
             iconColor="#7c3aed"
-            label="Training"
-            value={summary ? Number(summary.training_days) : "—"}
+            label="Half Days Taken"
+            value={
+              summary?.half_days == null
+                ? "—"
+                : Number(summary.half_days)
+            }
           />
         </Grid>
 
@@ -845,10 +875,23 @@ useEffect(() => {
           </Typography>
 
           <Button
+            variant="outlined"
             type="button"
             onClick={loadLeaveRequests}
             disabled={leaveLoading || leaveSaving}
-            sx={{ textTransform: "none" }}
+            sx={{
+              textTransform: "none",
+              borderRadius: "8px",
+              borderColor: "#3169e8",
+              color: "#3169e8",
+              fontWeight: 600,
+              px: 2.5,
+              py: 0.8,
+              "&:hover": {
+                borderColor: "#2458cf",
+                bgcolor: "#e8efff",
+              },
+            }}
           >
             Refresh
           </Button>
@@ -888,7 +931,7 @@ useEffect(() => {
                   </TableCell>
                 </TableRow>
               ) : (
-                leaveRequests.slice(myLeavePage * ROWS_PER_PAGE, (myLeavePage + 1) * ROWS_PER_PAGE).map((request) => (
+                leaveRequests.slice(myLeavePage * LEAVE_ROWS_PER_PAGE, (myLeavePage + 1) * LEAVE_ROWS_PER_PAGE).map((request) => (
                   <TableRow key={request.leave_request_id}>
                     <TableCell>{request.leave_request_id}</TableCell>
                     <TableCell>{request.leave_type}</TableCell>
@@ -927,152 +970,213 @@ useEffect(() => {
             </TableBody>
           </Table>
         </TableContainer>
-        {Math.ceil(leaveRequests.length / ROWS_PER_PAGE) > 1 && (
-          <Box sx={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 1, px: 2, py: 1, borderTop: "1px solid #e5e7eb" }}>
-            <Typography sx={{ fontSize: 12, color: "#6A7585" }}>
-              {myLeavePage * ROWS_PER_PAGE + 1}–{Math.min((myLeavePage + 1) * ROWS_PER_PAGE, leaveRequests.length)} of {leaveRequests.length}
+        {!leaveLoading && !leaveError && leaveRequests.length > 0 && (
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "flex-end",
+              gap: 1.5,
+              px: 2,
+              py: 1.5,
+              borderTop: "1px solid #e5e7eb",
+            }}
+          >
+            <Typography
+              sx={{
+                fontSize: 13,
+                color: "#6A7585",
+                fontWeight: 500,
+              }}
+            >
+              {myLeavePage * LEAVE_ROWS_PER_PAGE + 1}–
+              {Math.min(
+                (myLeavePage + 1) * LEAVE_ROWS_PER_PAGE,
+                leaveRequests.length
+              )}{" "}
+              of {leaveRequests.length}
             </Typography>
-            <Button size="small" disabled={myLeavePage === 0} onClick={() => setMyLeavePage((p) => p - 1)} sx={{ minWidth: 28, height: 28, p: 0, fontSize: 16 }}>‹</Button>
-            <Button size="small" disabled={myLeavePage >= Math.ceil(leaveRequests.length / ROWS_PER_PAGE) - 1} onClick={() => setMyLeavePage((p) => p + 1)} sx={{ minWidth: 28, height: 28, p: 0, fontSize: 16 }}>›</Button>
+
+            <Button
+              variant="outlined"
+              size="small"
+              disabled={myLeavePage === 0}
+              onClick={() => setMyLeavePage((p) => p - 1)}
+              sx={{
+                minWidth: 32,
+                height: 30,
+                p: 0,
+                borderRadius: "6px",
+                fontSize: 18,
+              }}
+            >
+              ‹
+            </Button>
+
+            <Button
+              variant="outlined"
+              size="small"
+              disabled={
+                myLeavePage >=
+                Math.ceil(
+                  leaveRequests.length / LEAVE_ROWS_PER_PAGE
+                ) - 1
+              }
+              onClick={() => setMyLeavePage((p) => p + 1)}
+              sx={{
+                minWidth: 32,
+                height: 30,
+                p: 0,
+                borderRadius: "6px",
+                fontSize: 18,
+              }}
+            >
+              ›
+            </Button>
           </Box>
         )}
       </Paper>
       <Dialog
-      
-            open={leaveOpen}
-            onClose={() => {
-                if (!leaveSaving) {
-                  setLeaveOpen(false);
-                  setLeaveErrors({ leaveType: false, startDate: false, endDate: false, dateRange: false, reason: false });
-                }
-              }}
-            fullWidth
-            maxWidth="sm"
-            aria-labelledby="leave-dialog-title"
-          >
-            <DialogTitle id="leave-dialog-title">
-              Apply for leave
-            </DialogTitle>
 
-            <DialogContent dividers>
-              <Box sx={{ display: "grid", gap: 2 }}>
+        open={leaveOpen}
+        onClose={() => {
+          if (!leaveSaving) {
+            setLeaveOpen(false);
+            setLeaveErrors({ leaveType: false, startDate: false, endDate: false, dateRange: false, reason: false });
+          }
+        }}
+        fullWidth
+        maxWidth="sm"
+        aria-labelledby="leave-dialog-title"
+      >
+        <DialogTitle id="leave-dialog-title">
+          Apply for leave
+        </DialogTitle>
 
-                {/* Leave type */}
-                <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
-                  <Typography component="label" sx={{ fontSize: 12.5, fontWeight: 600, color: "#374151" }}>
-                    Leave type <Box component="span" sx={{ color: "#d32f2f" }}>*</Box>
-                  </Typography>
-                  <TextField
-                    select
-                    name="leaveType"
-                    value={leaveForm.leaveType}
-                    onChange={(e) => {
-                      handleLeaveChange(e);
-                      setLeaveErrors((prev) => ({ ...prev, leaveType: false }));
-                    }}
-                    fullWidth
-                    size="small"
-                    error={leaveErrors.leaveType}
-                    helperText={leaveErrors.leaveType ? "Leave type is required." : ""}
-                  >
-                    <MenuItem value="planned_leave">Planned Leave</MenuItem>
-                    <MenuItem value="sick_leave">Sick Leave</MenuItem>
-                  </TextField>
-                </Box>
+        <DialogContent dividers>
+          <Box sx={{ display: "grid", gap: 2 }}>
 
-                {/* Start date */}
-                <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
-                  <Typography component="label" sx={{ fontSize: 12.5, fontWeight: 600, color: "#374151" }}>
-                    Start date <Box component="span" sx={{ color: "#d32f2f" }}>*</Box>
-                  </Typography>
-                  <TextField
-                    type="date"
-                    name="startDate"
-                    value={leaveForm.startDate}
-                    onChange={(e) => {
-                      handleLeaveChange(e);
-                      setLeaveErrors((prev) => ({ ...prev, startDate: false, dateRange: false }));
-                    }}
-                    fullWidth
-                    size="small"
-                    error={leaveErrors.startDate}
-                    helperText={leaveErrors.startDate ? "Start date is required." : ""}
-                  />
-                </Box>
+            {/* Leave type */}
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
+              <Typography component="label" sx={{ fontSize: 12.5, fontWeight: 600, color: "#374151" }}>
+                Leave type <Box component="span" sx={{ color: "#d32f2f" }}>*</Box>
+              </Typography>
+              <TextField
+                select
+                name="leaveType"
+                value={leaveForm.leaveType}
+                onChange={(e) => {
+                  handleLeaveChange(e);
+                  setLeaveErrors((prev) => ({ ...prev, leaveType: false }));
+                }}
+                fullWidth
+                size="small"
+                error={leaveErrors.leaveType}
+                helperText={leaveErrors.leaveType ? "Leave type is required." : ""}
+              >
+                <MenuItem value="planned_leave">Planned Leave</MenuItem>
+                <MenuItem value="sick_leave">Sick Leave</MenuItem>
+                <MenuItem value="half_day">Half Day</MenuItem>
+              </TextField>
+            </Box>
 
-                {/* End date */}
-                <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
-                  <Typography component="label" sx={{ fontSize: 12.5, fontWeight: 600, color: "#374151" }}>
-                    End date <Box component="span" sx={{ color: "#d32f2f" }}>*</Box>
-                  </Typography>
-                  <TextField
-                    type="date"
-                    name="endDate"
-                    value={leaveForm.endDate}
-                    onChange={(e) => {
-                      handleLeaveChange(e);
-                      setLeaveErrors((prev) => ({ ...prev, endDate: false, dateRange: false }));
-                    }}
-                    fullWidth
-                    size="small"
-                    error={leaveErrors.endDate || leaveErrors.dateRange}
-                    helperText={
-                      leaveErrors.endDate
-                        ? "End date is required."
-                        : leaveErrors.dateRange
+            {/* Start date */}
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
+              <Typography component="label" sx={{ fontSize: 12.5, fontWeight: 600, color: "#374151" }}>
+                Start date <Box component="span" sx={{ color: "#d32f2f" }}>*</Box>
+              </Typography>
+              <TextField
+                type="date"
+                name="startDate"
+                value={leaveForm.startDate}
+                onChange={(e) => {
+                  handleLeaveChange(e);
+                  setLeaveErrors((prev) => ({ ...prev, startDate: false, dateRange: false }));
+                }}
+                fullWidth
+                size="small"
+                error={leaveErrors.startDate}
+                helperText={leaveErrors.startDate ? "Start date is required." : ""}
+              />
+            </Box>
+
+            {/* End date */}
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
+              <Typography component="label" sx={{ fontSize: 12.5, fontWeight: 600, color: "#374151" }}>
+                End date <Box component="span" sx={{ color: "#d32f2f" }}>*</Box>
+              </Typography>
+              <TextField
+                type="date"
+                name="endDate"
+                value={leaveForm.endDate}
+                disabled={leaveForm.leaveType === "half_day"}
+                onChange={(e) => {
+                  handleLeaveChange(e);
+                  setLeaveErrors((prev) => ({ ...prev, endDate: false, dateRange: false }));
+                }}
+                fullWidth
+                size="small"
+                error={leaveErrors.endDate || leaveErrors.dateRange}
+                helperText={
+                  leaveForm.leaveType === "half_day"
+                    ? "Half Day leave is for a single date."
+                    : leaveErrors.endDate
+                      ? "End date is required."
+                      : leaveErrors.dateRange
                         ? "End date cannot be before start date."
                         : ""
-                    }
-                  />
-                </Box>
+                }
+              />
+            </Box>
 
-                {/* Reason */}
-                <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
-                  <Typography component="label" sx={{ fontSize: 12.5, fontWeight: 600, color: "#374151" }}>
-                    Reason <Box component="span" sx={{ color: "#d32f2f" }}>*</Box>
-                  </Typography>
-                  <TextField
-                    name="reason"
-                    value={leaveForm.reason}
-                    onChange={(e) => {
-                      handleLeaveChange(e);
-                      setLeaveErrors((prev) => ({ ...prev, reason: false }));
-                    }}
-                    multiline
-                    rows={3}
-                    slotProps={{ htmlInput: { maxLength: 500 } }}
-                    fullWidth
-                    error={leaveErrors.reason}
-                    helperText={leaveErrors.reason ? "Reason is required." : ""}
-                  />
-                </Box>
+            {/* Reason */}
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
+              <Typography component="label" sx={{ fontSize: 12.5, fontWeight: 600, color: "#374151" }}>
+                Reason <Box component="span" sx={{ color: "#d32f2f" }}>*</Box>
+              </Typography>
+              <TextField
+                name="reason"
+                value={leaveForm.reason}
+                onChange={(e) => {
+                  handleLeaveChange(e);
+                  setLeaveErrors((prev) => ({ ...prev, reason: false }));
+                }}
+                multiline
+                rows={3}
+                slotProps={{ htmlInput: { maxLength: 500 } }}
+                fullWidth
+                error={leaveErrors.reason}
+                helperText={leaveErrors.reason ? "Reason is required." : ""}
+              />
+            </Box>
 
-              </Box>
-            </DialogContent>
+          </Box>
+        </DialogContent>
 
-            <DialogActions>
-              <Button
-                  type="button"
-                  disabled={leaveSaving}
-                  onClick={() => {
-                    setLeaveOpen(false);
-                    setLeaveErrors({ leaveType: false, startDate: false, endDate: false, dateRange: false, reason: false });
-                  }}
-                >
-                  Cancel
-                </Button>
+        <DialogActions>
+          <Button
+            type="button"
+            disabled={leaveSaving}
+            onClick={() => {
+              setLeaveOpen(false);
+              setLeaveErrors({ leaveType: false, startDate: false, endDate: false, dateRange: false, reason: false });
+            }}
+          >
+            Cancel
+          </Button>
 
-              <Button
-                  type="button"
-                  variant="contained"
-                  onClick={handleSubmitLeave}
-                  disabled={leaveSaving}
-                >
-                  {leaveSaving ? "Submitting..." : "Submit request"}
-                </Button>
-            </DialogActions>
-          </Dialog>
+          <Button
+            type="button"
+            variant="contained"
+            onClick={handleSubmitLeave}
+            disabled={leaveSaving}
+          >
+            {leaveSaving ? "Submitting..." : "Submit request"}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
     </Box>
   );
 }
+

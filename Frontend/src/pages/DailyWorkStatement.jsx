@@ -502,14 +502,18 @@ export default function DailyWorkStatement({ roleKey }) {
           {/* SAVE DRAFT — ALL ROLES */}
 
           <Button
-            variant="outlined"
+            variant="contained"
             startIcon={<SaveRoundedIcon />}
             disabled={saving}
             onClick={() => saveStatement("draft")}
             sx={{
               ...buttonSx,
-              borderColor: "#3169e8",
-              color: "#3169e8",
+              bgcolor: "#3169e8",
+              color: "#fff",
+              boxShadow: "0 4px 12px rgba(49,105,232,0.25)",
+              "&:hover": {
+                bgcolor: "#2458cb",
+              },
             }}
           >
             Save Draft

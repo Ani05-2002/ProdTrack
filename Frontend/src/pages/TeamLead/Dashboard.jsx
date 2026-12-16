@@ -256,7 +256,11 @@ function StatusChip({ value }) {
   return (
     <Box sx={{
       display: "inline-flex", alignItems: "center", justifyContent: "center",
-      width: 80, fontFamily: FONT, fontSize: 11, fontWeight: 800,
+      minWidth: 100,
+      width: "fit-content",
+      whiteSpace: "nowrap",
+      px: 1,
+      textAlign: "center", fontFamily: FONT, fontSize: 11, fontWeight: 800,
       py: "4px", borderRadius: "6px", letterSpacing: "0.4px",
       textTransform: "uppercase", lineHeight: 1.4, ...style,
     }}>
@@ -560,6 +564,18 @@ function ProjectDailySummaryTable({
 }
 
 function TeamMembersTable({ members, loading, onNavigate }) {
+  const [teamPage, setTeamPage] = useState(0);
+  const TEAM_ROWS_PER_PAGE = 5;
+
+  const paginatedMembers = members.slice(
+    teamPage * TEAM_ROWS_PER_PAGE,
+    (teamPage + 1) * TEAM_ROWS_PER_PAGE
+  );
+
+  useEffect(() => {
+    setTeamPage(0);
+  }, [members]);
+
   return (
     <PanelCard
       title="Team members"
@@ -584,9 +600,85 @@ function TeamMembersTable({ members, loading, onNavigate }) {
             <Typography sx={{ fontFamily: FONT, fontSize: 13, color: MUTED }}>No team members found.</Typography>
           </Box>
         ) : (
-          members.map((m) => <MemberRow key={m.userId} {...m} />)
+          paginatedMembers.map((m) => (
+            <MemberRow key={m.userId} {...m} />
+          ))
         )}
       </Box>
+
+      {/* TEAM MEMBERS PAGINATION */}
+      {!loading && members.length > 0 && (
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "flex-end",
+            gap: 1.5,
+            px: 2,
+            py: 1.5,
+            borderTop: `1px solid ${LINE2}`,
+          }}
+        >
+          <Typography
+            sx={{
+              fontFamily: FONT,
+              fontSize: 13,
+              color: MUTED,
+              fontWeight: 500,
+            }}
+          >
+            {teamPage * TEAM_ROWS_PER_PAGE + 1}–
+            {Math.min(
+              (teamPage + 1) * TEAM_ROWS_PER_PAGE,
+              members.length
+            )}{" "}
+            of {members.length}
+          </Typography>
+
+          {/* PREVIOUS PAGE */}
+          <Button
+            variant="outlined"
+            size="small"
+            aria-label="Previous page"
+            disabled={teamPage === 0}
+            onClick={() =>
+              setTeamPage((p) => p - 1)
+            }
+            sx={{
+              minWidth: 32,
+              height: 30,
+              p: 0,
+              borderRadius: "6px",
+              fontSize: 18,
+            }}
+          >
+            ‹
+          </Button>
+
+          {/* NEXT PAGE */}
+          <Button
+            variant="outlined"
+            size="small"
+            aria-label="Next page"
+            disabled={
+              (teamPage + 1) * TEAM_ROWS_PER_PAGE >=
+              members.length
+            }
+            onClick={() =>
+              setTeamPage((p) => p + 1)
+            }
+            sx={{
+              minWidth: 32,
+              height: 30,
+              p: 0,
+              borderRadius: "6px",
+              fontSize: 18,
+            }}
+          >
+            ›
+          </Button>
+        </Box>
+      )}
     </PanelCard>
   );
 }

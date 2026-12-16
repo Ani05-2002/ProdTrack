@@ -9,6 +9,10 @@ const allowRoles = require("../../middleware/roleMiddleware");
 
 // Import the HR Our Team controller using the correct relative path.
 const { getOurTeam } = require("../../controllers/HR/ourTeamController");
+
+const {
+    getHRDashboard,
+} = require("../../controllers/HR/dashboardController");
 // Import the HR leave approval controller.
 // Import all HR leave approval actions.
 const {
@@ -24,6 +28,9 @@ const router = express.Router();
 // Require login and HR authorization for all HR routes.
 router.use(authenticate);
 router.use(allowRoles("hr"));
+
+// Return HR dashboard statistics.
+router.get("/dashboard", getHRDashboard);
 
 // Return all active employees to HR.
 router.get("/our-team", getOurTeam);

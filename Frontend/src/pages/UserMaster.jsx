@@ -37,6 +37,7 @@ import { apiRequest } from "../lib/api.js";
 // Imports the global toast notification hook.
 import { useToast } from "../components/ToastProvider.jsx";
 import AddRoundedIcon from "@mui/icons-material/AddRounded";
+import { BulkBreakConfiguration } from "../components/ManageEmployeeBreaks.jsx";
 
 
 // ============================================================
@@ -1281,24 +1282,40 @@ function UserMasterPage({
         }
 
         // Sends the user update to the working PATCH endpoint.
-        await apiRequest(
+        // Update the user and capture the backend response.
+        const response = await apiRequest(
           `/core-team/users/${selectedUser.id}`,
           {
             method: "PATCH",
-            body: JSON.stringify(
-              updateBody
-            ),
+            body: JSON.stringify(updateBody),
           }
         );
 
-        // Closes the dialog after successful update.
+        // Close the dialog after successful update.
         setOpen(false);
 
-        // Clears Edit mode.
+        // Clear Edit mode.
         setSelectedUser(null);
 
-        // Reloads fresh database values into the table.
+        // Reload the Users table.
         await loadUsers();
+
+        // Display the appropriate success notification.
+        if (updateBody.password) {
+          if (response?.emailSent === true) {
+            toast.success(
+              "Password changed successfully. The new password was sent to the employee's email."
+            );
+          } else {
+            toast.error(
+              "Password changed successfully, but email sending could not be confirmed."
+            );
+          }
+        } else {
+          toast.success(
+            "User updated successfully."
+          );
+        }
 
         return;
       }
@@ -1447,8 +1464,12 @@ function UserMasterPage({
         }
         // Keeps the original page description exactly the same.
         description="Centralised user management — roles, departments and assignments."
+        // Display Bulk Break Configuration beside Add User.
+        headerExtra={<BulkBreakConfiguration />}
+
         // Keeps the original Add user action.
         actionLabel="Add user"
+
         // Opens the form in Add mode.
         actionHandler={handleAddUser}
       >

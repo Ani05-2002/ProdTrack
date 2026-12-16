@@ -193,10 +193,10 @@ function StatCard({
 function TrendChart({ data }) {
   const trendData = Array.isArray(data)
     ? [...data].sort((a, b) =>
-        String(a.month_key).localeCompare(
-          String(b.month_key)
-        )
+      String(a.month_key).localeCompare(
+        String(b.month_key)
       )
+    )
     : [];
 
   const maxValue = Math.max(
@@ -1088,22 +1088,21 @@ export default function Dashboard({ onNavigate }) {
 
       actionLabel="Open analytics"
 
+      actionIcon={null}
+
       actionHandler={() =>
         onNavigate("analytics-kpis")
       }
 
       headerExtra={
         <Button
-          variant="outlined"
+          variant="contained"
           onClick={() =>
             onNavigate("reports")
           }
           sx={{
-            borderColor: "#d0d7e2",
-            color: HEAD,
             textTransform: "none",
             fontWeight: 600,
-            borderRadius: "8px",
 
             width: {
               xs: "100%",

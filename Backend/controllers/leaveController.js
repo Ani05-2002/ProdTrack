@@ -62,7 +62,7 @@ const createLeaveRequest = async (req, res) => {
     // Validate leave type using attendance status settings
     const [types] = await connection.query(
       `
-      SELECT name
+     SELECT code, name
       FROM attendance_status
       WHERE is_leave = 1
         AND (code = ? OR name = ?)
@@ -73,6 +73,13 @@ const createLeaveRequest = async (req, res) => {
 
     if (types.length === 0) {
       reject(400, "Invalid leave type");
+    }
+    // Half Day leave is allowed for a single date only.
+    if (
+      String(types[0].code).trim().toLowerCase() === "half_day" &&
+      startDate !== endDate
+    ) {
+      reject(400, "Half Day leave must be for a single date.");
     }
 
     // Find the employee and assigned Team Lead

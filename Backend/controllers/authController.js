@@ -318,28 +318,28 @@ const login = async (req, res) => {
     }
 
     // ======================================================
-// OFFICE NETWORK ACCESS RESTRICTION
-// ======================================================
+    // OFFICE NETWORK ACCESS RESTRICTION
+    // ======================================================
 
-const networkAccess = await checkNetworkAccess(
-  req,
-  user.user_id
-);
+    const networkAccess = await checkNetworkAccess(
+      req,
+      user.user_id
+    );
 
-if (!networkAccess.allowed) {
-  await recordLoginEvent({
-    req,
-    userId: user.user_id,
-    usernameTried: email,
-    success: false,
-  });
+    if (!networkAccess.allowed) {
+      await recordLoginEvent({
+        req,
+        userId: user.user_id,
+        usernameTried: email,
+        success: false,
+      });
 
-  return res.status(networkAccess.status).json({
-    success: false,
-    code: networkAccess.code,
-    message: networkAccess.message,
-  });
-}
+      return res.status(networkAccess.status).json({
+        success: false,
+        code: networkAccess.code,
+        message: networkAccess.message,
+      });
+    }
 
     let sessionTimeoutMinutes = 30;
     try {
@@ -497,6 +497,7 @@ const forgotPassword = async (req, res) => {
     // Send actual generated password by email
     await sendPasswordEmail({
       name: user.full_name,
+      username: user.username,
       email: user.email,
       password: newPassword,
       passwordSource: "Forgot Password",

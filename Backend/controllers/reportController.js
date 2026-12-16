@@ -929,23 +929,31 @@ const getEmployeeProduction = async (
             a.user_id,
 
             SUM(
-              CASE
-                WHEN
-                  ast.is_leave = 1
-                  AND
-                  a.approved_by IS NOT NULL
+    CASE
+        WHEN
+            ast.code = 'half_day'
+            AND a.approved_by IS NOT NULL
 
-                THEN ${excludeApprovedLeave
+        THEN ${excludeApprovedLeave
+          ? "COALESCE(a.hours, 0)"
+          : 8
+        }
+
+        WHEN
+            ast.is_leave = 1
+            AND a.approved_by IS NOT NULL
+
+        THEN ${excludeApprovedLeave
           ? 0
           : 8
         }
 
-                ELSE COALESCE(
-                  a.hours,
-                  0
-                )
-              END
-            ) AS availableHours
+        ELSE COALESCE(
+            a.hours,
+            0
+        )
+    END
+) AS availableHours
 
           FROM attendance a
 

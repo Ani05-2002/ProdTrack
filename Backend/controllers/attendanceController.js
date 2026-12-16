@@ -39,29 +39,48 @@ const getMyAttendance = async (req, res) => {
 };
 
 // Gets attendance summary for the logged-in user
+// Gets attendance summary for the logged-in user
 const getAttendanceSummary = async (req, res) => {
   try {
     const userId = req.user.id;
 
-  const [rows] = await db.query(
-    `
-    SELECT
-      COALESCE(SUM(ast.code = 'present'), 0) AS present_days,
-      COALESCE(SUM(ast.is_leave = 1), 0) AS leave_days,
-      COALESCE(SUM(ast.code = 'training'), 0) AS training_days,
-      COALESCE(
-        SUM(ast.counts_as_production_day = 1), 0
-      ) AS working_days
+    const [rows] = await db.query(
+      `
+      SELECT
+        COALESCE(
+          SUM(ast.code = 'present'), 0
+        ) AS present_days,
 
-    FROM attendance a
+        COALESCE(
+          SUM(ast.is_leave = 1 AND ast.code <> 'half_day'), 0
+        ) AS leave_days,
 
-    JOIN attendance_status ast
-      ON ast.status_id = a.status_id
+        COALESCE(
+          SUM(ast.code = 'training'), 0
+        ) AS training_days,
 
-    WHERE a.user_id = ?
-    `,
-    [userId]
-  );
+        COALESCE(
+          SUM(
+            ast.code = 'half_day'
+            AND a.att_date <= DATE(
+              UTC_TIMESTAMP() + INTERVAL 330 MINUTE
+            )
+          ), 0
+        ) AS half_days,
+
+        COALESCE(
+          SUM(ast.counts_as_production_day = 1), 0
+        ) AS working_days
+
+      FROM attendance a
+
+      JOIN attendance_status ast
+        ON ast.status_id = a.status_id
+
+      WHERE a.user_id = ?
+      `,
+      [userId]
+    );
 
     return res.status(200).json({
       success: true,
@@ -149,12 +168,13 @@ const markAttendance = async (req, res) => {
     const [members] =
       await connection.query(
         `
-        SELECT user_id, full_name
+       SELECT user_id, full_name
         FROM users
         WHERE user_id = ?
           AND team_lead_id = ?
           AND status = 'active'
         LIMIT 1
+        FOR UPDATE
         `,
         [employeeId, teamLeadId]
       );
@@ -168,6 +188,47 @@ const markAttendance = async (req, res) => {
           "Employee not found in your team",
       });
     }
+
+    // Resolve the attendance date once.
+    const [dateRows] = await connection.query(
+      `
+    SELECT DATE_FORMAT(
+        COALESCE(?, CURDATE()),
+        '%Y-%m-%d'
+    ) AS target_date
+    `,
+      [attendanceDate || null]
+    );
+
+    const targetDate = dateRows[0].target_date;
+
+    // Protect attendance approved by HR.
+    const [approvedAttendance] = await connection.query(
+      `
+    SELECT a.attendance_id
+    FROM attendance a
+    JOIN attendance_status ast
+        ON ast.status_id = a.status_id
+    WHERE a.user_id = ?
+      AND a.att_date = ?
+      AND ast.is_leave = 1
+      AND a.approved_by IS NOT NULL
+    LIMIT 1
+    FOR UPDATE
+    `,
+      [employeeId, targetDate]
+    );
+
+    if (approvedAttendance.length > 0) {
+      await connection.rollback();
+
+      return res.status(409).json({
+        success: false,
+        message:
+          "Attendance cannot be modified because HR has already approved leave for this date."
+      });
+    }
+
 
     // Leave statuses cannot be marked manually
     const [statuses] =
@@ -200,12 +261,12 @@ const markAttendance = async (req, res) => {
 
     const attendanceHours =
       hours === undefined ||
-      hours === null ||
-      hours === ""
+        hours === null ||
+        hours === ""
         ? Number(
-            selectedStatus
-              .counts_as_production_day
-          ) === 1
+          selectedStatus
+            .counts_as_production_day
+        ) === 1
           ? 8
           : 0
         : Number(hours);
@@ -237,7 +298,7 @@ const markAttendance = async (req, res) => {
       )
       VALUES (
         ?,
-        COALESCE(?, CURDATE()),
+        ?,
         ?,
         ?,
         ?,
@@ -252,7 +313,7 @@ const markAttendance = async (req, res) => {
       `,
       [
         employeeId,
-        attendanceDate || null,
+        targetDate,
         selectedStatus.status_id,
         attendanceHours,
         String(note || "").trim() || null,

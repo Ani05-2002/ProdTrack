@@ -199,3 +199,18 @@ input:disabled::-webkit-calendar-picker-indicator {
   opacity: 0.4 !important;
   cursor: default;
 }
+
+
+/* =========================================
+   GLOBAL NUMBER INPUT ARROW FIX
+========================================= */
+
+input[type="number"] {
+  color-scheme: light !important;
+}
+
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  opacity: 1 !important;
+  cursor: pointer;
+}

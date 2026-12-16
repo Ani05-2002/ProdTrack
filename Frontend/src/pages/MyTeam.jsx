@@ -168,7 +168,7 @@ export default function MyTeam({
   const [team, setTeam] = useState([]);
   const [teamPage, setTeamPage] = useState(0);
   const [selectedMember, setSelectedMember] = useState(null);
-  const TEAM_ROWS_PER_PAGE = 10;
+  const TEAM_ROWS_PER_PAGE = 5;
 
   useEffect(() => {
     const loadMyTeam = async () => {
@@ -384,7 +384,7 @@ export default function MyTeam({
             />
           ))}
         </Box>
-        {Math.ceil(team.length / TEAM_ROWS_PER_PAGE) > 1 && (
+        {team.length > 0 && (
           <Box sx={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 1, px: 2, py: 1, borderTop: `1px solid ${LINE2}` }}>
             <Typography sx={{ fontFamily: FONT, fontSize: 12, color: MUTED }}>
               {teamPage * TEAM_ROWS_PER_PAGE + 1}–{Math.min((teamPage + 1) * TEAM_ROWS_PER_PAGE, team.length)} of {team.length}
@@ -446,7 +446,7 @@ export default function MyTeam({
           >
             <Box>
               <Typography
-                variant="caption"
+                variant="outlined"
                 color="text.secondary"
               >
                 Assigned Projects

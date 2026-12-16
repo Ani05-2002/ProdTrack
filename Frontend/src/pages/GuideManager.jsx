@@ -23,6 +23,7 @@ import {
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 
 import CampaignRoundedIcon from "@mui/icons-material/CampaignRounded";
+import ShieldRoundedIcon from "@mui/icons-material/ShieldRounded";
 
 // Imports the existing shared Core Team page components.
 import CorePageShell, {
@@ -85,7 +86,7 @@ function AcknowledgementCoreTeam({ value }) {
 // CORE TEAM GUIDE MANAGER
 // ======================================================
 
-function GuideManagerCoreTeam({ roleKey }) {
+function GuideManagerCoreTeam({ roleKey, onNavigate }) {
   // Stores the Guide Manager table data returned by the backend.
   const [guides, setGuides] = useState([]);
   // Stores the projects loaded dynamically from the backend.
@@ -928,13 +929,23 @@ function GuideManagerCoreTeam({ roleKey }) {
         actionHandler={openUploadDialog}
         headerExtra={
           roleKey === "administrator" && (
-            <Button
-              variant="contained"
-              startIcon={<CampaignRoundedIcon />}
-              onClick={() => setAnnouncementOpen(true)}
-            >
-              Announcement
-            </Button>
+            <>
+              <Button
+                variant="contained"
+                startIcon={<ShieldRoundedIcon />}
+                onClick={() => onNavigate("compliance")}
+              >
+                Compliance
+              </Button>
+
+              <Button
+                variant="contained"
+                startIcon={<CampaignRoundedIcon />}
+                onClick={() => setAnnouncementOpen(true)}
+              >
+                Announcement
+              </Button>
+            </>
           )
         }
       >
@@ -977,20 +988,28 @@ function GuideManagerCoreTeam({ roleKey }) {
                   gap: 1,
                 }}
               >
-                <Button
-                  variant={
-                    index === 4
-                      ? "contained"
-                      : "outlined"
-                  }
-                  size="small"
+                <Box
                   sx={{
                     minHeight: 38,
                     px: 1.7,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    borderRadius: "8px",
+                    border: "1px solid",
+                    borderColor: index === 4 ? "#3169e8" : "#85a7ff",
+                    bgcolor: index === 4 ? "#3169e8" : "transparent",
+                    color: index === 4 ? "#fff" : "#3169e8",
+                    fontSize: "0.78rem",
+                    fontWeight: 700,
+                    cursor: "default",
+                    userSelect: "none",
+                    whiteSpace: "nowrap",
+                    boxSizing: "border-box",
                   }}
                 >
                   {step}
-                </Button>
+                </Box>
 
                 {index < 4 && (
                   <Typography

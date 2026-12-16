@@ -554,6 +554,712 @@ const saveBreakConfiguration = async (req, res) => {
 };
 
 // ======================================================
+// BULK BREAK CONFIGURATION
+// ======================================================
+
+const saveBulkBreakConfiguration = async (req, res) => {
+
+    let connection;
+
+    res.set("Cache-Control", "no-store");
+
+    try {
+
+        connection = await db.getConnection();
+
+        await connection.beginTransaction();
+
+        const actor = await getActor(
+            req,
+            connection,
+            true
+        );
+
+        // Check management permission.
+
+        if (!BREAK_MANAGEMENT_ROLES.has(actor.role_code)) {
+            fail(
+                403,
+                "You are not allowed to manage breaks."
+            );
+        }
+
+        const {
+            scope,
+            mode = "missing",
+            shiftId,
+            userIds
+        } = req.body || {};
+
+        // Validate employee selection.
+
+        if (!["all", "shift", "selected"].includes(scope)) {
+            fail(400, "Select a valid employee scope.");
+        }
+
+        if (!["missing", "replace"].includes(mode)) {
+            fail(400, "Select a valid configuration mode.");
+        }
+
+        const breaks = validateBreaks(req.body?.breaks);
+
+        if (!breaks.length) {
+            fail(400, "Add at least one break.");
+        }
+
+        // Select active Indexers only.
+
+        const filters = [
+            "LOWER(TRIM(r.code)) = 'indexer'",
+            "u.status = 'active'",
+            "u.deleted_at IS NULL",
+        ];
+
+        const params = [];
+
+        let selectedIds = [];
+
+        // Team Leads can manage their assigned Indexers only.
+
+        if (actor.role_code === "lead") {
+
+            filters.push("u.team_lead_id = ?");
+
+            params.push(actor.user_id);
+        }
+
+        // Shift-wise configuration.
+
+        if (scope === "shift") {
+
+            filters.push("u.shift_id = ?");
+
+            params.push(validateUserId(shiftId));
+        }
+
+        // Selected Indexers.
+
+        if (scope === "selected") {
+
+            if (!Array.isArray(userIds) || !userIds.length) {
+                fail(400, "Select at least one Indexer.");
+            }
+
+            selectedIds = [
+                ...new Set(userIds.map(validateUserId))
+            ];
+
+            filters.push(
+                `u.user_id IN (
+                    ${selectedIds.map(() => "?").join(", ")}
+                )`
+            );
+
+            params.push(...selectedIds);
+        }
+
+        // Fetch eligible employees.
+
+        const [employees] = await connection.execute(
+            `
+            SELECT
+                u.user_id,
+                u.full_name
+
+            FROM users u
+
+            JOIN role r
+                ON r.role_id = u.role_id
+
+            WHERE ${filters.join(" AND ")}
+
+            ORDER BY u.user_id
+
+            FOR UPDATE
+            `,
+            params
+        );
+
+        if (
+            scope === "selected" &&
+            employees.length !== selectedIds.length
+        ) {
+            fail(
+                403,
+                "One or more selected Indexers are unavailable or outside your access."
+            );
+        }
+
+        if (!employees.length) {
+            fail(400, "No eligible Indexers found.");
+        }
+
+        let configured = 0;
+
+        let skipped = 0;
+
+        // Apply configuration to all eligible employees.
+
+        for (const employee of employees) {
+
+            const userId = employee.user_id;
+
+            // Replace existing configuration.
+
+            if (mode === "replace") {
+
+                await saveBreaksForUser(
+                    connection,
+                    req,
+                    userId,
+                    breaks
+                );
+
+                configured++;
+
+                continue;
+            }
+
+            // Add missing breaks only.
+
+            const existing = await loadActiveBreaks(
+                connection,
+                userId
+            );
+
+            let count = existing.length;
+
+            let nextOrder = existing.reduce(
+                (max, item) =>
+                    Math.max(max, Number(item.sortOrder)),
+                0
+            );
+
+            let changed = false;
+
+            for (const item of breaks) {
+
+                // Prevent duplicate break names.
+
+                const [matches] = await connection.execute(
+                    `
+                    SELECT is_active
+
+                    FROM user_break_config
+
+                    WHERE user_id = ?
+                        AND break_name = ?
+
+                    LIMIT 1
+                    `,
+                    [
+                        userId,
+                        item.breakName
+                    ]
+                );
+
+                if (Number(matches[0]?.is_active) === 1) {
+                    continue;
+                }
+
+                // Maximum 20 active breaks per Indexer.
+
+                if (count >= 20) {
+
+                    fail(
+                        400,
+                        `${employee.full_name} cannot have more than 20 active breaks.`
+                    );
+                }
+
+                nextOrder++;
+
+                await connection.execute(
+                    `
+                    INSERT INTO user_break_config (
+                        user_id,
+                        break_name,
+                        duration_minutes,
+                        sort_order,
+                        is_active,
+                        created_by,
+                        updated_by,
+                        created_at_utc,
+                        updated_at_utc
+                    )
+
+                    VALUES (
+                        ?, ?, ?, ?, 1, ?, ?,
+                        UTC_TIMESTAMP(),
+                        UTC_TIMESTAMP()
+                    )
+
+                    ON DUPLICATE KEY UPDATE
+
+                        duration_minutes = ?,
+                        sort_order = ?,
+                        is_active = 1,
+                        updated_by = ?,
+                        updated_at_utc = UTC_TIMESTAMP()
+                    `,
+                    [
+                        userId,
+                        item.breakName,
+                        item.durationMinutes,
+                        nextOrder,
+
+                        actor.user_id,
+                        actor.user_id,
+
+                        item.durationMinutes,
+                        nextOrder,
+                        actor.user_id
+                    ]
+                );
+
+                count++;
+
+                changed = true;
+            }
+
+            if (changed) {
+                configured++;
+            } else {
+                skipped++;
+            }
+        }
+
+        await connection.commit();
+
+        return res.status(200).json({
+
+            success: true,
+
+            message:
+                `Break configuration applied to ${configured} Indexer(s).`,
+
+            totalUsers: employees.length,
+
+            configured,
+
+            skipped,
+
+        });
+
+    } catch (error) {
+
+        if (connection) {
+
+            await connection.rollback().catch(() => { });
+        }
+
+        return handleError(res, error);
+
+    } finally {
+
+        if (connection) {
+
+            connection.release();
+        }
+    }
+};
+
+// ======================================================
+// VIEW AND REMOVE EXISTING BULK BREAK CONFIGURATIONS
+// ======================================================
+
+const getBulkBreakUsers = async (
+    executor,
+    actor,
+    body,
+    lock = false
+) => {
+
+    if (!BREAK_MANAGEMENT_ROLES.has(actor.role_code)) {
+        fail(403, "You are not allowed to manage breaks.");
+    }
+
+    const {
+        scope,
+        shiftId,
+        userIds
+    } = body || {};
+
+    if (!["all", "shift", "selected"].includes(scope)) {
+        fail(400, "Select a valid employee scope.");
+    }
+
+    const filters = [
+        "LOWER(TRIM(r.code)) = 'indexer'",
+        "u.status = 'active'",
+        "u.deleted_at IS NULL",
+    ];
+
+    const params = [];
+
+    let selectedIds = [];
+
+    // Team Leads can manage their assigned Indexers only.
+
+    if (actor.role_code === "lead") {
+
+        filters.push("u.team_lead_id = ?");
+
+        params.push(actor.user_id);
+    }
+
+    // Shift-wise selection.
+
+    if (scope === "shift") {
+
+        filters.push("u.shift_id = ?");
+
+        params.push(validateUserId(shiftId));
+    }
+
+    // Selected Indexers.
+
+    if (scope === "selected") {
+
+        if (!Array.isArray(userIds) || !userIds.length) {
+            fail(400, "Select at least one Indexer.");
+        }
+
+        selectedIds = [
+            ...new Set(userIds.map(validateUserId))
+        ];
+
+        filters.push(
+            `u.user_id IN (
+                ${selectedIds.map(() => "?").join(", ")}
+            )`
+        );
+
+        params.push(...selectedIds);
+    }
+
+    const [users] = await executor.execute(
+        `
+        SELECT
+            u.user_id AS userId
+
+        FROM users u
+
+        JOIN role r
+            ON r.role_id = u.role_id
+
+        WHERE ${filters.join(" AND ")}
+
+        ORDER BY u.user_id
+
+        ${lock ? "FOR UPDATE" : ""}
+        `,
+        params
+    );
+
+    if (
+        scope === "selected" &&
+        users.length !== selectedIds.length
+    ) {
+        fail(
+            403,
+            "Some selected Indexers are outside your access or inactive."
+        );
+    }
+
+    return users.map(
+        user => Number(user.userId)
+    );
+};
+
+
+// ======================================================
+// GET EXISTING BULK BREAK CONFIGURATIONS
+// ======================================================
+
+const getBulkExistingBreaks = async (req, res) => {
+
+    res.set("Cache-Control", "no-store");
+
+    try {
+
+        const actor = await getActor(req, db);
+
+        const ids = await getBulkBreakUsers(
+            db,
+            actor,
+            req.body
+        );
+
+        if (!ids.length) {
+
+            return res.json({
+                success: true,
+                breaks: [],
+                totalUsers: 0,
+            });
+        }
+
+        const [breaks] = await db.execute(
+            `
+            SELECT
+
+                bc.break_config_id AS breakConfigId,
+
+                bc.user_id AS userId,
+
+                u.full_name AS employeeName,
+
+                u.emp_code AS employeeCode,
+
+                bc.break_name AS breakName,
+
+                bc.duration_minutes AS durationMinutes,
+
+                EXISTS (
+                    SELECT 1
+
+                    FROM work_break_session bs
+
+                    WHERE bs.break_config_id =
+                        bc.break_config_id
+
+                    AND bs.ended_at_utc IS NULL
+
+                ) AS isRunning
+
+            FROM user_break_config bc
+
+            JOIN users u
+                ON u.user_id = bc.user_id
+
+            WHERE bc.is_active = 1
+
+                AND bc.user_id IN (
+                    ${ids.map(() => "?").join(", ")}
+                )
+
+            ORDER BY
+                bc.break_name,
+                bc.duration_minutes,
+                u.full_name
+            `,
+            ids
+        );
+
+        return res.json({
+
+            success: true,
+
+            breaks,
+
+            totalUsers: ids.length,
+        });
+
+    } catch (error) {
+
+        return handleError(res, error);
+    }
+};
+
+
+// ======================================================
+// DEACTIVATE EXISTING BULK BREAK CONFIGURATIONS
+// ======================================================
+
+const deactivateBulkBreaks = async (req, res) => {
+
+    let connection;
+
+    res.set("Cache-Control", "no-store");
+
+    try {
+
+        connection = await db.getConnection();
+
+        await connection.beginTransaction();
+
+        const actor = await getActor(
+            req,
+            connection,
+            true
+        );
+
+        const userIds = await getBulkBreakUsers(
+            connection,
+            actor,
+            req.body,
+            true
+        );
+
+        const rawIds = req.body?.breakConfigIds;
+
+        if (!Array.isArray(rawIds) || !rawIds.length) {
+
+            fail(
+                400,
+                "Select at least one existing break."
+            );
+        }
+
+        const ids = [
+            ...new Set(rawIds.map(validateUserId))
+        ];
+
+        if (!userIds.length) {
+
+            fail(400, "No eligible Indexers found.");
+        }
+
+        const placeholders = ids
+            .map(() => "?")
+            .join(", ");
+
+        const userPlaceholders = userIds
+            .map(() => "?")
+            .join(", ");
+
+        // Verify that all selected breaks belong
+        // to employees within the actor's access.
+
+        const [configs] = await connection.execute(
+            `
+            SELECT
+
+                break_config_id AS breakConfigId,
+
+                user_id AS userId
+
+            FROM user_break_config
+
+            WHERE is_active = 1
+
+                AND break_config_id IN (
+                    ${placeholders}
+                )
+
+                AND user_id IN (
+                    ${userPlaceholders}
+                )
+
+            FOR UPDATE
+            `,
+            [
+                ...ids,
+                ...userIds
+            ]
+        );
+
+        if (configs.length !== ids.length) {
+
+            fail(
+                409,
+                "Some breaks are unavailable or outside your selection. Refresh and try again."
+            );
+        }
+
+        // Protect currently running break sessions.
+
+        const [running] = await connection.execute(
+            `
+            SELECT break_session_id
+
+            FROM work_break_session
+
+            WHERE break_config_id IN (
+                ${placeholders}
+            )
+
+            AND ended_at_utc IS NULL
+
+            LIMIT 1
+
+            FOR UPDATE
+            `,
+            ids
+        );
+
+        if (running.length) {
+
+            fail(
+                409,
+                "A selected break is currently running. End that break or remove it from your selection first."
+            );
+        }
+
+        // Deactivate instead of permanently deleting.
+
+        const [result] = await connection.execute(
+            `
+            UPDATE user_break_config
+
+            SET
+
+                is_active = 0,
+
+                updated_by = ?,
+
+                updated_at_utc = UTC_TIMESTAMP()
+
+            WHERE is_active = 1
+
+                AND break_config_id IN (
+                    ${placeholders}
+                )
+
+                AND user_id IN (
+                    ${userPlaceholders}
+                )
+            `,
+            [
+                actor.user_id,
+                ...ids,
+                ...userIds
+            ]
+        );
+
+        if (result.affectedRows !== ids.length) {
+
+            fail(
+                409,
+                "Break configurations changed. Refresh and try again."
+            );
+        }
+
+        await connection.commit();
+
+        return res.json({
+
+            success: true,
+
+            message:
+                `${result.affectedRows} break configuration(s) removed.`,
+
+            removed: result.affectedRows,
+
+            affectedUsers: new Set(
+                configs.map(item => item.userId)
+            ).size,
+        });
+
+    } catch (error) {
+
+        if (connection) {
+
+            await connection.rollback().catch(() => {});
+        }
+
+        return handleError(res, error);
+
+    } finally {
+
+        if (connection) {
+
+            connection.release();
+        }
+    }
+};
+// ======================================================
 // INDEXER TIMER PERMISSION
 // ======================================================
 
@@ -1535,7 +2241,9 @@ const getManageableIndexers = async (req, res) => {
                 u.emp_code AS employeeCode,
                 u.full_name AS name,
 
-                tl.full_name AS teamLeadName
+                tl.full_name AS teamLeadName,
+                u.shift_id AS shiftId,
+                sm.shift_name AS shiftName
 
             FROM users u
 
@@ -1545,9 +2253,13 @@ const getManageableIndexers = async (req, res) => {
             LEFT JOIN users tl
                 ON tl.user_id = u.team_lead_id
 
+            LEFT JOIN shift_master sm
+                ON sm.shift_id = u.shift_id
+
             WHERE LOWER(TRIM(r.code)) = 'indexer'
 
                 AND u.status = 'active'
+                AND u.deleted_at IS NULL
 
                 ${isTeamLead
                 ? "AND u.team_lead_id = ?"
@@ -2448,8 +3160,12 @@ module.exports = {
 
     getBreakConfiguration,
     saveBreakConfiguration,
-    saveBreaksForUser,
+    saveBulkBreakConfiguration,
 
+    getBulkExistingBreaks,
+    deactivateBulkBreaks,
+
+    saveBreaksForUser,
     getMyTimerStatus,
     startWork,
     stopWork,

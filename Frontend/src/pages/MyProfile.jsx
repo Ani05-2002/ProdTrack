@@ -18,17 +18,17 @@ import InfoRoundedIcon from "@mui/icons-material/InfoRounded";
 const FONT =
   '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
 const CARD_SHADOW = "0 1px 3px rgba(16,30,54,.07), 0 4px 16px rgba(16,30,54,.06)";
-const LINE  = "#dfe4ec";
+const LINE = "#dfe4ec";
 const LINE2 = "#e8ecf3";
 const MUTED = "#6a7585";
-const HEAD  = "#1a2434";
+const HEAD = "#1a2434";
 
 // ─── Project chip colors ──────────────────────────────────────────────────────
-const CHIP_BG    = ["#e4f6ee", "#fbf1dc", "#efe9fb", "#e6efff"];
+const CHIP_BG = ["#e4f6ee", "#fbf1dc", "#efe9fb", "#e6efff"];
 const CHIP_COLOR = ["#177a53", "#a9741a", "#603bb3", "#285fb8"];
 
 // ─── Field: label above, plain read-only input box below ─────────────────────
-function Field({ label, name, value, onChange, editable = false}) {
+function Field({ label, name, value, onChange, editable = false }) {
   return (
     <Box>
       <Typography
@@ -78,9 +78,9 @@ function Field({ label, name, value, onChange, editable = false}) {
             py: 1,
           },
           "& .MuiInputBase-input.Mui-disabled": {
-  WebkitTextFillColor: HEAD,
-  cursor: "default",
-},
+            WebkitTextFillColor: HEAD,
+            cursor: "default",
+          },
         }}
       />
     </Box>
@@ -91,34 +91,34 @@ function Field({ label, name, value, onChange, editable = false}) {
 export default function MyProfile({ user }) {
   const toast = useToast();
   const defaultEmail = `${(user.username || "user").replace(
-        ".",
-        ""
-      )}@company.com`;
-      const [passwordDialogOpen, setPasswordDialogOpen] = useState(false);
-      const [
-          passwordFieldsUnlocked,
-          setPasswordFieldsUnlocked,
-        ] = useState(false);
-      const [
-      changingPassword,
-      setChangingPassword,
-    ] = useState(false);
+    ".",
+    ""
+  )}@company.com`;
+  const [passwordDialogOpen, setPasswordDialogOpen] = useState(false);
+  const [
+    passwordFieldsUnlocked,
+    setPasswordFieldsUnlocked,
+  ] = useState(false);
+  const [
+    changingPassword,
+    setChangingPassword,
+  ] = useState(false);
 
-    const [passwordErrors, setPasswordErrors] = useState({
-      currentPassword: "",
-      newPassword: "",
-      confirmPassword: "",
-    });
+  const [passwordErrors, setPasswordErrors] = useState({
+    currentPassword: "",
+    newPassword: "",
+    confirmPassword: "",
+  });
 
-    const [
-      passwordData,
-      setPasswordData,
-    ] = useState({
-      currentPassword: "",
-      newPassword: "",
-      confirmPassword: "",
-    });
-  
+  const [
+    passwordData,
+    setPasswordData,
+  ] = useState({
+    currentPassword: "",
+    newPassword: "",
+    confirmPassword: "",
+  });
+
 
   const [formData, setFormData] = useState({
     emp: user.emp || "EMP-1042",
@@ -130,7 +130,7 @@ export default function MyProfile({ user }) {
   });
 
   const [assignedProjects, setAssignedProjects] =
-  useState([]);
+    useState([]);
 
   const handleChange = (event) => {
     const { name, value } = event.target;
@@ -142,43 +142,43 @@ export default function MyProfile({ user }) {
   };
 
   useEffect(() => {
-  const loadProfile = async () => {
-    try {
-      const data = await apiRequest(
-        "/profile/me"
-      );
+    const loadProfile = async () => {
+      try {
+        const data = await apiRequest(
+          "/profile/me"
+        );
 
-      const profile = data.profile;
+        const profile = data.profile;
 
-      setFormData({
-        emp: profile.emp || "",
-        name: profile.name || "",
-        email: profile.email || "",
-        dept: profile.department || "",
-        role:
-          profile.designation ||
-          profile.role ||
-          "",
-        lead:
-          profile.team_lead || "—",
-      });
+        setFormData({
+          emp: profile.emp || "",
+          name: profile.name || "",
+          email: profile.email || "",
+          dept: profile.department || "",
+          role:
+            profile.designation ||
+            profile.role ||
+            "",
+          lead:
+            profile.team_lead || "—",
+        });
 
-      setAssignedProjects(
-        (data.assignedProjects || []).map(
-          (project) => project.project_name
-        )
-      );
-    } catch (error) {
-      console.error(
-        "Load Profile Error:",
-        error
-      );
-      toast.error(error.message);
-    }
-  };
+        setAssignedProjects(
+          (data.assignedProjects || []).map(
+            (project) => project.project_name
+          )
+        );
+      } catch (error) {
+        console.error(
+          "Load Profile Error:",
+          error
+        );
+        toast.error(error.message);
+      }
+    };
 
-  loadProfile();
-}, [toast]);
+    loadProfile();
+  }, [toast]);
 
   const fields = [
     {
@@ -222,86 +222,86 @@ export default function MyProfile({ user }) {
     }
   };
 
-const handleChangePassword = async () => {
-  const {
-    currentPassword,
-    newPassword,
-    confirmPassword,
-  } = passwordData;
+  const handleChangePassword = async () => {
+    const {
+      currentPassword,
+      newPassword,
+      confirmPassword,
+    } = passwordData;
 
-  // Inline validation — no toasts
-  const errs = { currentPassword: "", newPassword: "", confirmPassword: "" };
-  let hasError = false;
+    // Inline validation — no toasts
+    const errs = { currentPassword: "", newPassword: "", confirmPassword: "" };
+    let hasError = false;
 
-  if (!currentPassword) {
-    errs.currentPassword = "Current password is required.";
-    hasError = true;
-  }
+    if (!currentPassword) {
+      errs.currentPassword = "Current password is required.";
+      hasError = true;
+    }
 
-  if (!newPassword) {
-    errs.newPassword = "New password is required.";
-    hasError = true;
-  } else if (newPassword.length < 8) {
-    errs.newPassword = "Password must contain at least 8 characters.";
-    hasError = true;
-  } else if (currentPassword && currentPassword === newPassword) {
-    errs.newPassword = "New password must be different from current password.";
-    hasError = true;
-  }
+    if (!newPassword) {
+      errs.newPassword = "New password is required.";
+      hasError = true;
+    } else if (newPassword.length < 8) {
+      errs.newPassword = "Password must contain at least 8 characters.";
+      hasError = true;
+    } else if (currentPassword && currentPassword === newPassword) {
+      errs.newPassword = "New password must be different from current password.";
+      hasError = true;
+    }
 
-  if (!confirmPassword) {
-    errs.confirmPassword = "Please confirm your new password.";
-    hasError = true;
-  } else if (newPassword && confirmPassword && newPassword !== confirmPassword) {
-    errs.confirmPassword = "Passwords do not match.";
-    hasError = true;
-  }
+    if (!confirmPassword) {
+      errs.confirmPassword = "Please confirm your new password.";
+      hasError = true;
+    } else if (newPassword && confirmPassword && newPassword !== confirmPassword) {
+      errs.confirmPassword = "Passwords do not match.";
+      hasError = true;
+    }
 
-  if (hasError) {
-    setPasswordErrors(errs);
-    return;
-  }
+    if (hasError) {
+      setPasswordErrors(errs);
+      return;
+    }
 
-  setPasswordErrors({ currentPassword: "", newPassword: "", confirmPassword: "" });
-  setChangingPassword(true);
+    setPasswordErrors({ currentPassword: "", newPassword: "", confirmPassword: "" });
+    setChangingPassword(true);
 
-  try {
-    const data = await apiRequest(
-      "/profile/me/password",
-      {
-        method: "PATCH",
+    try {
+      const data = await apiRequest(
+        "/profile/me/password",
+        {
+          method: "PATCH",
 
-        body: JSON.stringify({
-          currentPassword,
-          newPassword,
-          confirmPassword,
-        }),
-      }
-    );
+          body: JSON.stringify({
+            currentPassword,
+            newPassword,
+            confirmPassword,
+          }),
+        }
+      );
 
-    toast.success(data.message);
+      toast.success(data.message);
 
-    setPasswordDialogOpen(false);
+      setPasswordDialogOpen(false);
 
-    setPasswordData({
-      currentPassword: "",
-      newPassword: "",
-      confirmPassword: "",
-    });
-  } catch (error) {
-    console.error(
-      "Change Password Error:",
-      error
-    );
+      setPasswordData({
+        currentPassword: "",
+        newPassword: "",
+        confirmPassword: "",
+      });
+    } catch (error) {
+      console.error(
+        "Change Password Error:",
+        error
+      );
 
-    toast.error(
-      error.message ||
+      toast.error(
+        error.message ||
         "Failed to change password"
-    );
-  } finally {
-    setChangingPassword(false);
-  }
-};
+      );
+    } finally {
+      setChangingPassword(false);
+    }
+  };
 
 
 
@@ -329,14 +329,16 @@ const handleChangePassword = async () => {
             My profile
           </Typography>
           <Typography sx={{ fontFamily: FONT, fontSize: 13.5, color: MUTED, mt: 0.3 }}>
-            Your account details and assigned projects.
+            {user.roleKey === "administrator"
+              ? "Your account details."
+              : "Your account details and assigned projects."}
           </Typography>
         </Box>
 
-                {/* Hides Change password only for Indexer users. */}
+        {/* Hides Change password only for Indexer users. */}
         {user.roleKey !== "indexer" && (
           <Button
-            variant="outlined"
+            variant="contained"
             onClick={() => {
               setPasswordData({
                 currentPassword: "",
@@ -354,7 +356,18 @@ const handleChangePassword = async () => {
               setPasswordDialogOpen(true);
             }}
             sx={{
-              // KEEP YOUR EXISTING sx STYLES HERE EXACTLY AS THEY ARE.
+              bgcolor: "#3169e8",
+              color: "#fff",
+              borderRadius: "8px",
+              textTransform: "none",
+              fontWeight: 600,
+              px: 2.5,
+              py: 1,
+              boxShadow: "none",
+              "&:hover": {
+                bgcolor: "#2458cf",
+                boxShadow: "none",
+              },
             }}
           >
             Change password
@@ -366,7 +379,12 @@ const handleChangePassword = async () => {
       <Box
         sx={{
           display: "grid",
-          gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" },
+          gridTemplateColumns: {
+            xs: "1fr",
+            md: user.roleKey === "administrator"
+              ? "1fr"
+              : "1fr 1fr",
+          },
           gap: 2,
           mt: 2,
         }}
@@ -399,7 +417,7 @@ const handleChangePassword = async () => {
               gap: 2,
             }}
           >
-          {fields.map((field) => (
+            {fields.map((field) => (
               <Field
                 key={field.name}
                 name={field.name}
@@ -413,65 +431,70 @@ const handleChangePassword = async () => {
         </Paper>
 
         {/* ASSIGNED PROJECTS CARD */}
-        <Paper
-          elevation={0}
-          sx={{
-            border: `1px solid ${LINE}`,
-            borderRadius: "12px",
-            boxShadow: CARD_SHADOW,
-            bgcolor: "#fff",
-            overflow: "hidden",
-          }}
-        >
-          {/* card header */}
-          <Box sx={{ px: 2, py: 1.625, borderBottom: `1px solid ${LINE2}` }}>
-            <Typography sx={{ fontFamily: FONT, fontWeight: 700, fontSize: 14, color: HEAD }}>
-              Assigned projects
-            </Typography>
-          </Box>
-
-          <Box sx={{ p: 2 }}>
-            {/* project chips */}
-            <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}>
-              {assignedProjects.map((project, i) => (
-                  <Box
-                    key={project}
-                    sx={{
-                      fontFamily: FONT,
-                      fontSize: 12,
-                      fontWeight: 600,
-                      px: "11px",
-                      py: "5px",
-                      borderRadius: "20px",
-                      bgcolor: CHIP_BG[i % CHIP_BG.length],
-                      color: CHIP_COLOR[i % CHIP_COLOR.length],
-                    }}
-                  >
-                    {project}
-                  </Box>
-                ))}
-            </Box>
-
-            {/* info notice */}
-            <Box
-              sx={{
-                mt: 2,
-                display: "flex",
-                alignItems: "flex-start",
-                gap: 1,
-                p: 1.5,
-                border: "1px solid #cfe0f7",
-                bgcolor: "#f0f7ff",
-                borderRadius: "8px",
-              }}
-            >
-              <InfoRoundedIcon sx={{ fontSize: 16, color: "#2f6df0", flexShrink: 0, mt: "1px" }} />
-              <Typography sx={{ fontFamily: FONT, fontSize: 12.5, color: "#44566f", lineHeight: 1.55 }}>
-                You only see updates and entries for projects assigned to you. Contact your admin to change assignments.
+        {user.roleKey !== "administrator" && (
+          <Paper
+            elevation={0}
+            sx={{
+              border: `1px solid ${LINE}`,
+              borderRadius: "12px",
+              boxShadow: CARD_SHADOW,
+              bgcolor: "#fff",
+              overflow: "hidden",
+            }}
+          >
+            {/* card header */}
+            <Box sx={{ px: 2, py: 1.625, borderBottom: `1px solid ${LINE2}` }}>
+              <Typography sx={{ fontFamily: FONT, fontWeight: 700, fontSize: 14, color: HEAD }}>
+                Assigned projects
               </Typography>
             </Box>
-          </Box>
-        </Paper>
+
+            <Box sx={{ p: 2 }}>
+              {/* project chips */}
+              <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}>
+                {user.roleKey !== "coreTeam" &&
+                  assignedProjects.map((project, i) => (
+                    <Box
+                      key={project}
+                      sx={{
+                        fontFamily: FONT,
+                        fontSize: 12,
+                        fontWeight: 600,
+                        px: "11px",
+                        py: "5px",
+                        borderRadius: "20px",
+                        bgcolor: CHIP_BG[i % CHIP_BG.length],
+                        color: CHIP_COLOR[i % CHIP_COLOR.length],
+                      }}
+                    >
+                      {project}
+                    </Box>
+                  ))}
+              </Box>
+
+              {/* info notice */}
+              <Box
+                sx={{
+                  mt: 2,
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: 1,
+                  p: 1.5,
+                  border: "1px solid #cfe0f7",
+                  bgcolor: "#f0f7ff",
+                  borderRadius: "8px",
+                }}
+              >
+                <InfoRoundedIcon sx={{ fontSize: 16, color: "#2f6df0", flexShrink: 0, mt: "1px" }} />
+                <Typography sx={{ fontFamily: FONT, fontSize: 12.5, color: "#44566f", lineHeight: 1.55 }}>
+                  {user.roleKey === "coreTeam"
+                    ? "You have access to all projects."
+                    : "You only see updates and entries for projects assigned to you. Contact your admin to change assignments."}
+                </Typography>
+              </Box>
+            </Box>
+          </Paper>
+        )}
       </Box>
       <Dialog
         open={passwordDialogOpen}

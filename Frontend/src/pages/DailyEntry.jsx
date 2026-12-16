@@ -759,7 +759,7 @@ function IndexerDailyEntryIndexer({
         >
 
           <Button
-            variant="outlined"
+            variant="contained"
             type="button"
             onClick={() => handleSaveEntry("draft")}
             disabled={
@@ -771,9 +771,13 @@ function IndexerDailyEntryIndexer({
               )
             }
             sx={{
-              bgcolor: "#fff",
-              color: "#173b66",
-              borderColor: "#dbe3ec",
+              bgcolor: "#3169e8",
+              color: "#fff",
+              boxShadow: "none",
+              "&:hover": {
+                bgcolor: "#2458cf",
+                boxShadow: "none",
+              },
               textTransform: "none",
               fontSize: 14,
               fontWeight: 600,
@@ -1089,12 +1093,11 @@ function IndexerDailyEntryIndexer({
           </Typography>
 
           <Button
+            variant="outlined"
             type="button"
             disabled={saving}
             onClick={() => {
               setEditingEntryId(null);
-
-              // Clears the remembered workflow status when editing is cancelled.
               setEditingEntryStatus(null);
 
               setFormData((currentData) => ({
@@ -1104,7 +1107,25 @@ function IndexerDailyEntryIndexer({
                 notes: "",
               }));
             }}
+            sx={{
+              bgcolor: "#fff",
+              color: "#dc2626",
+              borderColor: "#dc2626",
+              borderRadius: "8px",
+              textTransform: "none",
+              fontSize: 13,
+              fontWeight: 600,
+              px: 2,
+              py: 0.75,
+              boxShadow: "none",
+              "&:hover": {
+                bgcolor: "#fef2f2",
+                borderColor: "#b91c1c",
+                color: "#b91c1c",
+              },
+            }}
           >
+            <span style={{ fontSize: 18, marginRight: 6 }}>×</span>
             Cancel edit
           </Button>
         </Box>
@@ -1742,10 +1763,9 @@ function IndexerDailyEntryIndexer({
                   fullWidth
                   size="small"
                   value={
-                    correctionForm.fieldName ===
-                      "docs_completed"
+                    correctionForm.fieldName === "docs_completed"
                       ? correctionEntry?.completed ?? ""
-                      : correctionEntry?.received ?? ""
+                      : correctionEntry?.batchesProcessed ?? ""
                   }
                   slotProps={{
                     input: {
@@ -2329,6 +2349,22 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
       )
       : "";
 
+
+  // Automatically calculate total received documents.
+  const automaticTotalReceived =
+    Number(formData.documentsReceived || 0) +
+    Number(formData.extractedDocuments || 0);
+
+  // Automatically calculate pending documents.
+  const automaticDocumentsPending =
+    automaticDocumentsCompleted === ""
+      ? ""
+      : Math.max(
+        0,
+        automaticTotalReceived -
+        Number(automaticDocumentsCompleted)
+      );
+
   // ===================================================
   // LOAD ASSIGNED PROJECTS
   // ===================================================
@@ -2514,12 +2550,12 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
   };
 
   // Reload project summary when date or project changes.
-
   useEffect(() => {
     loadProjectSummary();
   }, [
     formData.projectId,
     formData.productionDate,
+    editingEntryId,
   ]);
 
   // ===================================================
@@ -2620,7 +2656,9 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
         original.reporting_category || "",
 
       documentsReceived:
-        original.documents_received ?? "",
+        original.base_docs_received ??
+        original.documents_received ??
+        "",
 
       // NEW: Restore previously saved manual counts.
 
@@ -2708,16 +2746,23 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
         : readCount(formData.batchesProcessed),
       // Existing Team Lead counts.
 
-      documentsReceived: Number(
-        formData.documentsReceived || 0
+      baseDocumentsReceived: readCount(
+        formData.documentsReceived
       ),
+
+      documentsReceived: useAutomaticCounts
+        ? automaticTotalReceived
+        : Number(formData.documentsReceived || 0),
 
       batchesReceived: Number(
         formData.batchesReceived || 0
       ),
 
-      documentsPending:
-        formData.documentsPending === ""
+      documentsPending: useAutomaticCounts
+        ? automaticDocumentsPending === ""
+          ? null
+          : automaticDocumentsPending
+        : formData.documentsPending === ""
           ? null
           : Number(formData.documentsPending),
 
@@ -2764,7 +2809,6 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
 
       const requiredFields = [
         ["documentsReceived", "Documents Received"],
-        ["documentsPending", "Pending Documents"],
         ["batchesReceived", "Batches Received"],
         ["batchesPending", "Batches Pending"],
         ["extractedDocuments", "Extracted Documents"],
@@ -2840,6 +2884,9 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
 
             reportingCategory:
               formData.reportingCategory,
+
+            baseDocumentsReceived:
+              numbers.baseDocumentsReceived,
 
             documentsReceived:
               numbers.documentsReceived,
@@ -3034,11 +3081,33 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
           {/* SAVE DRAFT BUTTON */}
 
           <Button
-            variant="outlined"
+            variant="contained"
             type="button"
             onClick={() => handleSaveEntry("draft")}
             disabled={saving}
-            sx={{}}
+            sx={{
+              bgcolor: "#3169e8",
+              color: "#fff",
+              textTransform: "none",
+              fontSize: 14,
+              fontWeight: 600,
+              borderRadius: "10px",
+              px: 2.25,
+              height: 46,
+              minWidth: {
+                xs: 0,
+                sm: 125,
+              },
+              flex: {
+                xs: 1,
+                sm: "unset",
+              },
+              boxShadow: "none",
+              "&:hover": {
+                bgcolor: "#2458cf",
+                boxShadow: "none",
+              },
+            }}
           >
             {saving
               ? "Saving..."
@@ -3469,7 +3538,7 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
 
                 helperText={
                   useAutomaticCounts
-                    ? "Automatically calculated from reviewed Indexers"
+                    ? "Automatically calculated from submitted Indexer entries"
                     : undefined
                 }
 
@@ -3515,6 +3584,36 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
               </Field>
             )}
 
+
+          {/* AUTOMATIC TOTAL RECEIVED DOCUMENTS */}
+
+          {useAutomaticCounts && (
+            <Field label="Total Received Documents">
+              <TextField
+                type="number"
+                value={automaticTotalReceived}
+                fullWidth
+                size="small"
+                slotProps={{
+                  htmlInput: {
+                    readOnly: true,
+                    min: 0,
+                  },
+                }}
+                helperText="Documents Received + Extracted Documents"
+                sx={{
+                  ...inputSx,
+                  "& .MuiOutlinedInput-root": {
+                    ...inputSx["& .MuiOutlinedInput-root"],
+                    bgcolor: "#f0fdf4",
+                    color: "#15803d",
+                    fontWeight: 700,
+                  },
+                }}
+              />
+            </Field>
+          )}
+
           {/* BATCHES RECEIVED */}
 
           <Field label="Batches Received">
@@ -3530,25 +3629,52 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
             />
           </Field>
 
-          {/* DOCUMENTS PENDING */}
+          {/* AUTOMATIC DOCUMENTS PENDING */}
 
           <Field label="Documents Pending">
             <TextField
               name="documentsPending"
               type="number"
-              value={formData.documentsPending}
-              onChange={handleInputChange}
+              value={
+                useAutomaticCounts
+                  ? automaticDocumentsPending
+                  : formData.documentsPending
+              }
+              onChange={
+                useAutomaticCounts
+                  ? undefined
+                  : handleInputChange
+              }
               fullWidth
               size="small"
               slotProps={{
                 htmlInput: {
                   min: 0,
                   step: 1,
+                  readOnly: useAutomaticCounts,
                 },
               }}
-              sx={inputSx}
+              helperText={
+                useAutomaticCounts
+                  ? "Total Received - Documents Completed"
+                  : undefined
+              }
+              sx={{
+                ...inputSx,
+
+                ...(useAutomaticCounts && {
+                  "& .MuiOutlinedInput-root": {
+                    ...inputSx["& .MuiOutlinedInput-root"],
+                    bgcolor: "#f0fdf4",
+                    color: "#15803d",
+                    fontWeight: 700,
+                  },
+                }),
+              }}
             />
           </Field>
+
+
           {/* AUTOMATIC BATCHES PROCESSED */}
 
           {formData.productionDate >= MANUAL_COUNTS_FROM && (

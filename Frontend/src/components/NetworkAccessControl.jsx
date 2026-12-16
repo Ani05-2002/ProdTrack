@@ -383,8 +383,9 @@ export default function NetworkAccessControl() {
             )}
 
             <Alert severity="info">
-                Network restrictions are under development.
-                Saving these settings does not yet block employee access.
+                When enabled, selected employee roles can access
+                ProdTrack only through authorized office networks.
+                Administrators are always exempt.
             </Alert>
 
             {loading && (

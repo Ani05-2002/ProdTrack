@@ -132,6 +132,7 @@ const approveLeaveRequest = async (req, res) => {
             OR ${TEAM_LEAD_ROLE_SQL}
             ) 
       LIMIT 1
+      FOR UPDATE
       `,
       [request.user_id]
     );
@@ -140,13 +141,44 @@ const approveLeaveRequest = async (req, res) => {
       reject(403, "This leave request is not eligible for HR approval");
     }
 
+    // ======================================================
+    // PREVENT OVERLAPPING APPROVED LEAVE
+    // ======================================================
+
+    const [overlappingLeaves] = await connection.query(
+      `
+    SELECT leave_request_id
+    FROM leave_request
+    WHERE user_id = ?
+      AND status = 'APPROVED'
+      AND leave_request_id <> ?
+      AND start_date <= ?
+      AND end_date >= ?
+    LIMIT 1
+    FOR UPDATE
+    `,
+      [
+        request.user_id,
+        leaveRequestId,
+        request.end_date,
+        request.start_date
+      ]
+    );
+
+    if (overlappingLeaves.length > 0) {
+      reject(
+        409,
+        "Leave is already approved for the selected date or date range."
+      );
+    }
+
     // Find the configured leave attendance status.
     const leaveType = String(request.leave_type || "").trim();
     const leaveTypeKey = leaveType.toLowerCase().replace(/\s+/g, "_");
 
     const [attendanceStatuses] = await connection.query(
       `
-      SELECT status_id
+      SELECT status_id, code
       FROM attendance_status
       WHERE is_leave = 1
         AND (
@@ -163,6 +195,23 @@ const approveLeaveRequest = async (req, res) => {
     if (attendanceStatuses.length === 0) {
       reject(400, "Attendance leave status is not configured");
     }
+
+    // Identify Half Day leave.
+    const isHalfDay =
+      String(attendanceStatuses[0].code)
+        .trim()
+        .toLowerCase() === "half_day";
+
+    // Half Day must cover a single date.
+    if (
+      isHalfDay &&
+      request.start_date !== request.end_date
+    ) {
+      reject(400, "Half Day leave must be for a single date.");
+    }
+
+    // Standard attendance hours.
+    const attendanceHours = isHalfDay ? 4 : 0;
 
     // Validate the leave date range.
     const startDate = new Date(`${request.start_date}T00:00:00Z`);
@@ -202,11 +251,11 @@ const approveLeaveRequest = async (req, res) => {
           note,
           approved_by
         )
-        VALUES (?, ?, ?, 0, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?)
 
-        ON DUPLICATE KEY UPDATE
+          ON DUPLICATE KEY UPDATE
           status_id = VALUES(status_id),
-          hours = 0,
+          hours = VALUES(hours),
           note = VALUES(note),
           approved_by = VALUES(approved_by)
         `,
@@ -214,6 +263,7 @@ const approveLeaveRequest = async (req, res) => {
           request.user_id,
           attendanceDate,
           attendanceStatuses[0].status_id,
+          attendanceHours,
           `Approved ${request.leave_type}`,
           hrId,
         ]

@@ -184,23 +184,6 @@ const addNetwork = async (req, res) => {
             });
         }
 
-
-        // ======================================================
-        // NETWORK ENFORCEMENT ACTIVATION SAFEGUARD
-        // ======================================================
-
-        if (
-            enabled &&
-            process.env.NETWORK_ACCESS_ENFORCEMENT_READY !== "true"
-        ) {
-            return res.status(409).json({
-                success: false,
-                code: "NETWORK_ENFORCEMENT_NOT_READY",
-                message:
-                    "Network restrictions cannot be enabled until the server network configuration has been verified."
-            });
-        }
-
         connection = await db.getConnection();
 
         await connection.beginTransaction();
@@ -593,6 +576,22 @@ const updateNetworkSettings = async (req, res) => {
                 success: false,
                 message:
                     "Select at least one role to restrict."
+            });
+        }
+
+        // ======================================================
+        // NETWORK ENFORCEMENT ACTIVATION SAFEGUARD
+        // ======================================================
+
+        if (
+            enabled &&
+            process.env.NETWORK_ACCESS_ENFORCEMENT_READY !== "true"
+        ) {
+            return res.status(409).json({
+                success: false,
+                code: "NETWORK_ENFORCEMENT_NOT_READY",
+                message:
+                    "Network restrictions cannot be enabled until the server network configuration has been verified."
             });
         }
 

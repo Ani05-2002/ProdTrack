@@ -235,15 +235,16 @@ const changeMyPassword = async (
 
     const [users] = await db.query(
       `
-      SELECT
-        user_id,
-        full_name,
-        email,
-        password_hash,
-        status
-      FROM users
-      WHERE user_id = ?
-      LIMIT 1
+    SELECT
+      user_id,
+      full_name,
+      username,
+      email,
+      password_hash,
+      status
+    FROM users
+    WHERE user_id = ?
+    LIMIT 1
       `,
       [userId]
     );
@@ -303,14 +304,22 @@ const changeMyPassword = async (
     );
 
     // Actual new password email par send hoga
-    await sendPasswordEmail({
+    const emailResult = await sendPasswordEmail({
       name: user.full_name,
+      username: user.username,
       email: user.email,
       password: newPassword,
-      passwordSource: "Reset Password",
-      subject:
-        "Your ProdTrack password was changed",
+      passwordSource: "Change Password",
+      subject: "Your ProdTrack password was changed",
     });
+
+    console.log(
+      "[EMAIL] Self password change:",
+      emailResult.accepted?.length > 0
+        ? "Accepted"
+        : "Not accepted",
+      emailResult.messageId
+    );
 
     await connection.commit();
 

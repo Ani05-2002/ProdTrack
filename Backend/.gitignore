@@ -30,3 +30,6 @@ node_modules/
 
 # Private recruitment files
 /private_uploads/
+
+
+.env.rediff

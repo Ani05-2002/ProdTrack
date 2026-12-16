@@ -238,12 +238,20 @@ function readManualTeamLeadCounts(req, productionDate, statusCode) {
     return counts;
   }
 
+  if (
+    productionDate >= AUTO_COUNTS_FROM &&
+    req.body.baseDocumentsReceived === undefined
+  ) {
+    return {
+      ...counts,
+      error: "Refresh the application before saving this Team Lead entry.",
+    };
+  }
   const fields =
     productionDate >= AUTO_COUNTS_FROM
       ? [
-        ["received", "documentsReceived", "Documents Received"],
+        ["received", "baseDocumentsReceived", "Documents Received"],
         ["extracted", "extractedDocuments", "Extracted Documents"],
-        ["pending", "documentsPending", "Pending Documents"],
         ["batchesReceived", "batchesReceived", "Batches Received"],
         ["batchesPending", "batchesPending", "Batches Pending"],
       ]
@@ -293,6 +301,58 @@ function readManualTeamLeadCounts(req, productionDate, statusCode) {
   return counts;
 }
 
+// Calculate received and pending document totals.
+const getDocumentTotals = (
+  req,
+  productionDate,
+  manualCounts,
+  received,
+  pendingDocs
+) => {
+  // Preserve Indexer and historical entry functionality.
+  if (
+    req.user.role !== "teamLead" ||
+    productionDate < AUTO_COUNTS_FROM
+  ) {
+    return {
+      baseReceived: null,
+      totalReceived: received,
+      pending: pendingDocs,
+    };
+  }
+
+  const baseReceived =
+    manualCounts.received ?? 0;
+
+  const extracted =
+    manualCounts.extracted ?? 0;
+
+  const totalReceived =
+    baseReceived + extracted;
+
+  if (
+    !Number.isSafeInteger(totalReceived) ||
+    totalReceived > 4294967295
+  ) {
+    throw Object.assign(
+      new Error(
+        "Total received documents exceed the allowed range."
+      ),
+      { httpStatus: 400 }
+    );
+  }
+
+  return {
+    baseReceived,
+    totalReceived,
+
+    pending: Math.max(
+      0,
+      totalReceived - manualCounts.completed
+    ),
+  };
+};
+
 // ============================================================
 // AUTOMATIC TEAM LEAD PRODUCTION COUNTS
 // ============================================================
@@ -333,35 +393,48 @@ const getAutomaticTeamLeadCounts = async (
   }
 
   // Calculate reviewed Indexer totals.
-
   const [rows] = await executor.query(
     `
-    SELECT
-      COALESCE(SUM(de.docs_completed), 0) AS completed,
-      COALESCE(SUM(de.batches_processed), 0) AS processed
+  SELECT
+    COALESCE(
+      SUM(de.docs_completed), 0
+    ) AS completed,
 
-    FROM daily_entry de
+    COALESCE(
+      SUM(
+        CASE
+          WHEN es.code IN ('reviewed', 'locked')
+            AND de.reviewed_at IS NOT NULL
+            AND de.reviewed_by IS NOT NULL
+          THEN de.batches_processed
+          ELSE 0
+        END
+      ), 0
+    ) AS processed
 
-    JOIN users u
-      ON u.user_id = de.user_id
+  FROM daily_entry de
 
-    JOIN role r
-      ON r.role_id = u.role_id
+  JOIN users u
+    ON u.user_id = de.user_id
 
-    JOIN entry_status es
-      ON es.status_id = de.status_id
+  JOIN role r
+    ON r.role_id = u.role_id
 
-    WHERE de.project_id = ?
-      AND de.production_date = ?
-      AND de.team_lead_category_id = ?
+  JOIN entry_status es
+    ON es.status_id = de.status_id
 
-      AND r.code = 'indexer'
+  WHERE de.project_id = ?
+    AND de.production_date = ?
+    AND de.team_lead_category_id = ?
 
-      AND es.code IN ('reviewed', 'locked')
+    AND r.code = 'indexer'
 
-      AND de.reviewed_at IS NOT NULL
-      AND de.reviewed_by IS NOT NULL
-    `,
+    AND es.code IN (
+      'submitted',
+      'reviewed',
+      'locked'
+    )
+  `,
     [
       projectId,
       productionDate,
@@ -404,52 +477,75 @@ const getAutomaticTeamLeadCounts = async (
 // ============================================================
 // AUTOMATIC ATTENDANCE
 // ============================================================
-
 const markPresentOnDailyEntrySubmission = async (userId) => {
   try {
     const [statuses] = await db.query(`
-      SELECT status_id
+      SELECT
+        MAX(
+          CASE WHEN code = 'present'
+          THEN status_id END
+        ) AS present_id,
+
+        MAX(
+          CASE WHEN code = 'absent'
+          THEN status_id END
+        ) AS absent_id
+
       FROM attendance_status
-      WHERE code = 'present'
-      LIMIT 1
     `);
 
-    if (!statuses.length) {
-      throw new Error("Present attendance status not found");
-    }
+    const presentId = statuses[0]?.present_id;
+    const absentId = statuses[0]?.absent_id;
 
-    const [existing] = await db.query(
-      `
-      SELECT a.attendance_id, ast.code, ast.is_leave
-      FROM attendance a
-      JOIN attendance_status ast
-        ON ast.status_id = a.status_id
-      WHERE a.user_id = ?
-        AND a.att_date = CURDATE()
-      LIMIT 1
-      `,
-      [userId]
-    );
-
-    if (existing.length && existing[0].code !== "absent") {
-      return;
+    if (!presentId || !absentId) {
+      throw new Error("Attendance statuses are not configured");
     }
 
     await db.query(
       `
       INSERT INTO attendance
         (user_id, att_date, status_id, hours, note, approved_by)
+
       VALUES
         (?, CURDATE(), ?, 8,
          'Auto Present - Daily Entry submitted', NULL)
+
       ON DUPLICATE KEY UPDATE
-        status_id = VALUES(status_id),
-        hours = VALUES(hours),
-        note = VALUES(note),
-        approved_by = NULL
+
+        hours = IF(
+          status_id = ?,
+          VALUES(hours),
+          hours
+        ),
+
+        note = IF(
+          status_id = ?,
+          VALUES(note),
+          note
+        ),
+
+        approved_by = IF(
+          status_id = ?,
+          NULL,
+          approved_by
+        ),
+
+        status_id = IF(
+          status_id = ?,
+          VALUES(status_id),
+          status_id
+        )
       `,
-      [userId, statuses[0].status_id]
+      [
+        userId,
+        presentId,
+        absentId,
+        absentId,
+        absentId,
+        absentId
+      ]
     );
+
   } catch (error) {
     console.error("Daily Entry Attendance Error:", error);
   }
@@ -1148,6 +1244,14 @@ const createEntry = async (req, res) => {
         automaticCounts.processed;
 
     }
+
+    const documentTotals = getDocumentTotals(
+      req,
+      productionDate,
+      manualCounts,
+      received,
+      pendingDocs
+    );
     // Save Team Lead manual counts separately from Indexer counts.
 
     const [result] = await connection.query(
@@ -1161,6 +1265,7 @@ const createEntry = async (req, res) => {
         category_id,
         team_lead_category_id,
         docs_received,
+        base_docs_received,
         docs_completed,
         team_lead_docs_completed,
         extracted_documents,
@@ -1174,7 +1279,7 @@ const createEntry = async (req, res) => {
         status_id,
         submitted_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
       [
         Number(projectId),
@@ -1187,11 +1292,12 @@ const createEntry = async (req, res) => {
           ? Number(teamLeadCategoryId)
           : null,
 
-        received,
+        documentTotals.totalReceived,
+        documentTotals.baseReceived,
         completed,
         manualCounts.completed,
         manualCounts.extracted,
-        pendingDocs,
+        documentTotals.pending,
         batchesReceivedCount,
         processed,
         manualCounts.processed,
@@ -1219,7 +1325,7 @@ const createEntry = async (req, res) => {
     );
 
     const dynamicValues = {
-      documents_received: received,
+      documents_received: documentTotals.totalReceived,
       documents_completed: completed,
       batches_processed: processed,
       errors_flagged: errors,
@@ -1358,6 +1464,7 @@ const getMyEntries = async (req, res) => {
         de.team_lead_category_id AS teamLeadCategoryId,
 
         de.docs_received AS documents_received,
+        de.base_docs_received,
         de.docs_completed AS documents_completed,
 
         de.team_lead_docs_completed,
@@ -1791,6 +1898,14 @@ const updateEntry = async (req, res) => {
 
     }
 
+    const documentTotals = getDocumentTotals(
+      req,
+      productionDate,
+      manualCounts,
+      received,
+      pendingDocs
+    );
+
     const [entries] = await connection.query(
       `
       SELECT
@@ -1968,6 +2083,7 @@ const updateEntry = async (req, res) => {
         category_id = ?,
         team_lead_category_id = ?,
         docs_received = ?,
+        base_docs_received = ?,
         docs_completed = ?,
         team_lead_docs_completed = ?,
         extracted_documents = ?,
@@ -1994,11 +2110,12 @@ const updateEntry = async (req, res) => {
           ? Number(teamLeadCategoryId)
           : null,
 
-        received,
+        documentTotals.totalReceived,
+        documentTotals.baseReceived,
         completed,
         manualCounts.completed,
         manualCounts.extracted,
-        pendingDocs,
+        documentTotals.pending,
         batchesReceivedCount,
         processed,
         manualCounts.processed,
@@ -2029,7 +2146,7 @@ const updateEntry = async (req, res) => {
     );
 
     const dynamicValues = {
-      documents_received: received,
+      documents_received: documentTotals.totalReceived,
       documents_completed: completed,
       batches_processed: processed,
       errors_flagged: errors,
@@ -2978,51 +3095,69 @@ const getProjectDailySummary = async (req, res) => {
     // No Team Lead Daily Entry submission is required for this
     // reviewed preview.
     // --------------------------------------------------------
-
     const [directIndexerDailyRows] = await db.query(
       `
-      SELECT
+  SELECT
 
-        de.team_lead_category_id AS category_id,
+    de.team_lead_category_id AS category_id,
 
-        COALESCE(
-          SUM(de.docs_completed),
-          0
-        ) AS completed,
+    COALESCE(
+      SUM(de.docs_completed),
+      0
+    ) AS completed,
 
-        COALESCE(
-          SUM(de.batches_processed),
-          0
-        ) AS batchesProcessed
+    COALESCE(
+      SUM(
+        CASE
+          WHEN es.code IN ('reviewed', 'locked')
+            AND de.reviewed_at IS NOT NULL
+            AND de.reviewed_by IS NOT NULL
+          THEN de.batches_processed
+          ELSE 0
+        END
+      ),
+      0
+    ) AS batchesProcessed
 
-      FROM daily_entry de
+  FROM daily_entry de
 
-      JOIN users u
-        ON u.user_id = de.user_id
+  JOIN users u
+    ON u.user_id = de.user_id
 
-      JOIN role r
-        ON r.role_id = u.role_id
+  JOIN role r
+    ON r.role_id = u.role_id
 
-      JOIN entry_status es
-        ON es.status_id = de.status_id
+  JOIN entry_status es
+    ON es.status_id = de.status_id
 
-      WHERE de.project_id = ?
-        AND de.production_date = ?
+  WHERE de.project_id = ?
+    AND de.production_date = ?
 
-        AND de.team_lead_category_id IS NOT NULL
-        AND r.code = 'indexer'
+    AND de.team_lead_category_id IS NOT NULL
+    AND r.code = 'indexer'
 
-        AND es.code IN (
-          'reviewed',
-          'locked'
-        )
+    AND es.code IN (
+      'submitted',
+      'reviewed',
+      'locked'
+    )
 
+    AND (
+      de.production_date >= ?
+      OR (
+        es.code IN ('reviewed', 'locked')
         AND de.reviewed_at IS NOT NULL
         AND de.reviewed_by IS NOT NULL
+      )
+    )
 
-      GROUP BY de.team_lead_category_id
-      `,
-      [projectId, productionDate]
+  GROUP BY de.team_lead_category_id
+  `,
+      [
+        projectId,
+        productionDate,
+        AUTO_COUNTS_FROM
+      ]
     );
 
     // --------------------------------------------------------
