@@ -709,7 +709,10 @@ function UserMasterPage({
         label: "Email",
         placeholder: "name@company.com",
         type: "email",
-        required: !administrator,
+        required:
+          !administrator ||
+          !selectedUser ||
+          getRoleLabelFromId(selectedUser.role_id) === "Indexer",
       },
       // Shows the available database departments as a dropdown.
       // Shows departments loaded dynamically from the database.
@@ -1022,6 +1025,32 @@ function UserMasterPage({
     values
   ) => {
     try {
+
+      // Validate email for mandatory Indexer OTP login.
+
+      const registeredEmail = String(
+        values.email || ""
+      ).trim();
+
+      if (!selectedUser || values.role === "Indexer") {
+
+        if (!registeredEmail) {
+          toast.error(
+            "Please enter a registered email address."
+          );
+          return;
+        }
+
+        if (
+          registeredEmail.length > 160 ||
+          !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(registeredEmail)
+        ) {
+          toast.error(
+            "Please enter a valid email address."
+          );
+          return;
+        }
+      }
 
       let breakPayload;
 
@@ -1361,8 +1390,8 @@ function UserMasterPage({
         return;
       }
 
-      // Email is optional only for Admin-created Indexers.
-      if ((!administrator || !isIndexer) && !email) {
+      // Email is mandatory for all newly created users.
+      if (!email) {
         toast.error("Email is required for this role.");
         return;
       }

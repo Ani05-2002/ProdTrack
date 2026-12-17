@@ -5,6 +5,12 @@ const crypto = require("crypto");
 
 const { sendPasswordEmail } = require("../utils/mailer");
 
+const {
+  startLoginOtp,
+  verifyLoginOtp,
+  resendLoginOtp,
+} = require("../utils/loginOtpService");
+
 const { getAppSetting } = require("../utils/appSettings");
 
 const { sendError } = require("../utils/httpError");
@@ -178,6 +184,121 @@ const getSessionTimeoutMinutes = async () => {
   return allowedTimeouts.includes(timeoutMinutes) ? timeoutMinutes : 30;
 };
 
+
+// ============================================================
+// COMPLETE SUCCESSFUL LOGIN
+// ============================================================
+
+const completeLogin = async ({
+  req,
+  res,
+  user,
+  roleKey,
+  identifier,
+}) => {
+
+  let sessionTimeoutMinutes = 30;
+
+  try {
+    sessionTimeoutMinutes =
+      await getSessionTimeoutMinutes();
+
+  } catch (error) {
+    db.logError(
+      "session_timeout_minutes lookup failed; using default 30",
+      error
+    );
+  }
+
+  // Generate the actual authentication token.
+
+  const token = jwt.sign(
+    {
+      id: user.user_id,
+      employeeId: user.emp_code,
+      role: roleKey,
+    },
+    process.env.JWT_SECRET,
+    {
+      expiresIn:
+        process.env.JWT_EXPIRES_IN || "8h",
+    }
+  );
+
+  // Update the last successful login time.
+
+  await db.query(
+    `
+    UPDATE users
+    SET last_login_at = NOW()
+    WHERE user_id = ?
+    `,
+    [user.user_id]
+  );
+
+  // Preserve existing attendance functionality.
+
+  await markManagementPresentOnLogin(user);
+
+  // Record successful login.
+
+  await recordLoginEvent({
+    req,
+    userId: user.user_id,
+    usernameTried: identifier,
+    success: true,
+  });
+
+  // Return the existing authentication response.
+
+  return res.status(200).json({
+    success: true,
+
+    message: "Login successful",
+
+    sessionTimeoutMinutes,
+
+    token,
+
+    user: {
+      id: user.user_id,
+      emp: user.emp_code,
+      employeeId: user.emp_code,
+      name: user.full_name,
+      username: user.username,
+      email: user.email,
+      department: user.department,
+      dept: user.department,
+      designation: user.designation,
+      role: user.role_name,
+      roleKey,
+    },
+  });
+};
+
+// ============================================================
+// HANDLE OTP ERRORS
+// ============================================================
+
+const handleOtpError = (res, error, context) => {
+
+  if (
+    [400, 403, 409, 429, 503].includes(
+      error.httpStatus
+    )
+  ) {
+    return res.status(error.httpStatus).json({
+      success: false,
+      message: error.message,
+    });
+  }
+
+  return sendError(res, error, {
+    context,
+    message: "Unable to complete login verification.",
+  });
+};
+
 const login = async (req, res) => {
   try {
     const { email, password } = req.body;
@@ -200,6 +321,7 @@ const login = async (req, res) => {
           u.password_hash,
           u.designation,
           u.status,
+          u.deleted_at,
           d.name AS department,
           r.code AS role_code,
           r.name AS role_name,
@@ -232,7 +354,7 @@ const login = async (req, res) => {
 
     const user = users[0];
 
-    if (user.status !== "active") {
+    if (user.status !== "active" || user.deleted_at) {
       await recordLoginEvent({
         req,
         userId: user.user_id,
@@ -341,70 +463,112 @@ const login = async (req, res) => {
       });
     }
 
-    let sessionTimeoutMinutes = 30;
-    try {
-      sessionTimeoutMinutes = await getSessionTimeoutMinutes();
-    } catch (error) {
-      db.logError(
-        "session_timeout_minutes lookup failed; using default 30",
-        error,
-      );
+    // ============================================================
+    // INDEXER LOGIN REQUIRES EMAIL OTP
+    // ============================================================
+
+    if (roleKey === "indexer") {
+
+      try {
+        const challenge = await startLoginOtp(user);
+
+        return res.status(200).json({
+          success: true,
+
+          message: challenge.otpSent
+            ? "Verification code sent to your registered email."
+            : "Verification code is unavailable. Please request a new code.",
+
+          ...challenge,
+        });
+
+      } catch (otpError) {
+        return handleOtpError(
+          res,
+          otpError,
+          "POST /api/auth/login"
+        );
+      }
     }
 
-    const token = jwt.sign(
-      {
-        id: user.user_id,
-        employeeId: user.emp_code,
-        role: roleKey,
-      },
-      process.env.JWT_SECRET,
-      {
-        expiresIn: process.env.JWT_EXPIRES_IN || "8h",
-      },
-    );
+    // ============================================================
+    // NORMAL LOGIN FOR ALL OTHER ROLES
+    // ============================================================
 
-    await db.query(
-      `
-      UPDATE users
-      SET last_login_at = NOW()
-      WHERE user_id = ?
-      `,
-      [user.user_id],
-    );
-
-    await markManagementPresentOnLogin(user);
-
-    await recordLoginEvent({
+    return await completeLogin({
       req,
-      userId: user.user_id,
-      usernameTried: email,
-      success: true,
-    });
-
-    return res.status(200).json({
-      success: true,
-      message: "Login successful",
-      sessionTimeoutMinutes,
-      token,
-      user: {
-        id: user.user_id,
-        emp: user.emp_code,
-        employeeId: user.emp_code,
-        name: user.full_name,
-        username: user.username,
-        email: user.email,
-        department: user.department,
-        dept: user.department,
-        designation: user.designation,
-        role: user.role_name,
-        roleKey,
-      },
+      res,
+      user,
+      roleKey,
+      identifier: email,
     });
   } catch (error) {
     return sendError(res, error, {
       context: "POST /api/auth/login",
       message: "Server error during login",
     });
+  }
+};
+
+
+// ============================================================
+// VERIFY INDEXER LOGIN OTP
+// ============================================================
+
+const verifyOtp = async (req, res) => {
+
+  try {
+    const { challengeId, otp } = req.body || {};
+
+    const user = await verifyLoginOtp({
+      challengeId,
+      otp,
+    });
+
+    // Generate JWT only after successful OTP verification.
+
+    return await completeLogin({
+      req,
+      res,
+      user,
+      roleKey: "indexer",
+      identifier: user.username,
+    });
+
+  } catch (error) {
+    return handleOtpError(
+      res,
+      error,
+      "POST /api/auth/verify-otp"
+    );
+  }
+};
+
+// ============================================================
+// RESEND INDEXER LOGIN OTP
+// ============================================================
+
+const resendOtp = async (req, res) => {
+
+  try {
+    const { challengeId } = req.body || {};
+
+    const challenge = await resendLoginOtp({
+      challengeId,
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "A new verification code has been sent.",
+      ...challenge,
+    });
+
+  } catch (error) {
+    return handleOtpError(
+      res,
+      error,
+      "POST /api/auth/resend-otp"
+    );
   }
 };
 
@@ -529,4 +693,6 @@ const forgotPassword = async (req, res) => {
 module.exports = {
   login,
   forgotPassword,
+  verifyOtp,
+  resendOtp,
 };

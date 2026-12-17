@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
@@ -14,6 +14,7 @@ import IconButton from "@mui/material/IconButton";
 import InputAdornment from "@mui/material/InputAdornment";
 import VisibilityOutlinedIcon from "@mui/icons-material/VisibilityOutlined";
 import VisibilityOffOutlinedIcon from "@mui/icons-material/VisibilityOffOutlined";
+import VerifiedUserOutlinedIcon from "@mui/icons-material/VerifiedUserOutlined";
 
 import { DEMO_ACCOUNTS } from "../lib/users.js";
 import { apiRequest } from "../lib/api.js";
@@ -38,6 +39,28 @@ export default function SignIn({ onLogin }) {
   const [submitting, setSubmitting] =
     useState(false);
 
+  // OTP challenge is kept in memory only, never in browser storage.
+  const [otpChallenge, setOtpChallenge] = useState(null);
+  const [otp, setOtp] = useState("");
+  const [otpError, setOtpError] = useState("");
+  const [otpMessage, setOtpMessage] = useState("");
+  const [resendingOtp, setResendingOtp] = useState(false);
+  const [otpExpiresAt, setOtpExpiresAt] = useState(0);
+  const [resendAvailableAt, setResendAvailableAt] = useState(0);
+  const [currentTime, setCurrentTime] = useState(Date.now());
+
+  useEffect(() => {
+    if (!otpChallenge) return;
+    const timer = setInterval(() => setCurrentTime(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [otpChallenge]);
+
+  const otpSeconds = Math.max(0, Math.ceil((otpExpiresAt - currentTime) / 1000));
+  const resendSeconds = Math.max(0, Math.ceil((resendAvailableAt - currentTime) / 1000));
+  const formattedOtpTime =
+    `${String(Math.floor(otpSeconds / 60)).padStart(2, "0")}:` +
+    `${String(otpSeconds % 60).padStart(2, "0")}`;
+
   const [forgotMessage, setForgotMessage] =
     useState("");
 
@@ -54,8 +77,118 @@ export default function SignIn({ onLogin }) {
     setPassword("demo123");
   };
 
+  // Complete authentication only when the backend returns a real token.
+  const completeSignIn = (data) => {
+    if (data?.success !== true || typeof data.token !== "string" ||
+        !data.token || !data.user) {
+      throw new Error("Invalid authentication response.");
+    }
+
+    const storage = keepSignedIn ? localStorage : sessionStorage;
+    const otherStorage = keepSignedIn ? sessionStorage : localStorage;
+    for (const key of ["prodtrackToken", "prodtrackUser", "prodtrackSessionTimeout"]) {
+      otherStorage.removeItem(key);
+    }
+    storage.setItem("prodtrackToken", data.token);
+    storage.setItem("prodtrackUser", JSON.stringify(data.user));
+    storage.setItem("prodtrackSessionTimeout", String(data.sessionTimeoutMinutes || 30));
+    setOtp("");
+    setOtpChallenge(null);
+    setPassword("");
+    if (onLogin) onLogin(data.user);
+  };
+
+  const applyOtpChallenge = (data) => {
+    if (data?.otpRequired !== true ||
+        !/^[a-f0-9]{64}$/.test(data.challengeId || "")) {
+      throw new Error("Invalid OTP challenge.");
+    }
+    const now = Date.now();
+    setCurrentTime(now);
+    setOtpChallenge(data);
+    setOtp("");
+    setOtpError("");
+    setOtpMessage(data.otpSent
+      ? "Verification code sent to your registered email."
+      : "Verification code unavailable. Please request a new code.");
+    setOtpExpiresAt(now + Number(data.expiresInSeconds || 0) * 1000);
+    setResendAvailableAt(now + Number(data.resendAfterSeconds || 0) * 1000);
+    setPassword("");
+  };
+
+  const handleVerifyOtp = async () => {
+    if (submitting || resendingOtp) return;
+    if (!/^\d{6}$/.test(otp)) {
+      setOtpError("Please enter the six-digit OTP.");
+      return;
+    }
+    if (!otpChallenge?.otpSent || otpSeconds <= 0) {
+      setOtpError("OTP is expired or unavailable. Please request a new code.");
+      return;
+    }
+    setSubmitting(true);
+    setOtpError("");
+    setOtpMessage("");
+    try {
+      const data = await apiRequest("/auth/verify-otp", {
+        method: "POST",
+        body: JSON.stringify({ challengeId: otpChallenge.challengeId, otp }),
+      });
+      completeSignIn(data);
+    } catch (error) {
+      setOtpError(error.message || "OTP verification failed.");
+      setOtp("");
+      if (error.status === 429 && /maximum otp attempts/i.test(error.message)) {
+        setOtpChallenge((previous) => ({ ...previous, attemptsRemaining: 0 }));
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    if (submitting || resendingOtp || resendSeconds > 0 ||
+        Number(otpChallenge?.resendsRemaining) <= 0 ||
+        Number(otpChallenge?.attemptsRemaining) <= 0) return;
+    setResendingOtp(true);
+    setOtpError("");
+    setOtpMessage("");
+    setOtp("");
+    setOtpChallenge((previous) => ({ ...previous, otpSent: false }));
+    try {
+      const data = await apiRequest("/auth/resend-otp", {
+        method: "POST",
+        body: JSON.stringify({ challengeId: otpChallenge.challengeId }),
+      });
+      applyOtpChallenge(data);
+      toast.success("A new OTP has been sent.");
+    } catch (error) {
+      setOtpError(error.message || "Failed to resend OTP.");
+      setResendAvailableAt(Date.now() + 60000);
+    } finally {
+      setResendingOtp(false);
+    }
+  };
+
+  const handleBackToLogin = () => {
+    if (submitting || resendingOtp) return;
+    setOtpChallenge(null);
+    setOtp("");
+    setOtpError("");
+    setOtpMessage("");
+    setOtpExpiresAt(0);
+    setResendAvailableAt(0);
+    setPassword("");
+    setForgotMode(false);
+  };
+
   const handleSubmit = async (event) => {
     event.preventDefault();
+    if (submitting || resendingOtp) return;
+    if (otpChallenge) {
+      await handleVerifyOtp();
+      return;
+    }
 
     const enteredUsername = username.trim();
 
@@ -129,47 +262,12 @@ export default function SignIn({ onLogin }) {
         }),
       });
 
-      const storage = keepSignedIn
-        ? localStorage
-        : sessionStorage;
-
-      const otherStorage = keepSignedIn
-        ? sessionStorage
-        : localStorage;
-
-      otherStorage.removeItem(
-        "prodtrackToken"
-      );
-
-      otherStorage.removeItem(
-        "prodtrackUser"
-      );
-
-      otherStorage.removeItem(
-        "prodtrackSessionTimeout"
-      );
-
-      storage.setItem(
-        "prodtrackToken",
-        data.token
-      );
-
-      storage.setItem(
-        "prodtrackUser",
-        JSON.stringify(data.user)
-      );
-
-      storage.setItem(
-        "prodtrackSessionTimeout",
-        String(
-          data.sessionTimeoutMinutes ||
-          30
-        )
-      );
-
-      if (onLogin) {
-        onLogin(data.user);
+      // Indexers must complete OTP verification before storing a token.
+      if (data.otpRequired === true) {
+        applyOtpChallenge(data);
+        return;
       }
+      completeSignIn(data);
     } catch (error) {
 
       // The global network event handles this error.
@@ -459,6 +557,82 @@ export default function SignIn({ onLogin }) {
             maxWidth: 420,
           }}
         >
+          {otpChallenge ? (
+            <Box sx={{ width: "100%" }}>
+              <Box sx={{
+                width: 64, height: 64, borderRadius: "50%",
+                bgcolor: "#e8f0fe", color: "#2f6df0",
+                display: "flex", alignItems: "center", justifyContent: "center",
+                mx: "auto", mb: 2,
+              }}>
+                <VerifiedUserOutlinedIcon sx={{ fontSize: 34 }} />
+              </Box>
+              <Typography sx={{ fontSize: 25, fontWeight: 800, color: "#10233d", textAlign: "center", mb: 1 }}>
+                Verify your identity
+              </Typography>
+              <Typography sx={{ fontSize: 13.5, color: "#667085", textAlign: "center", mb: 1 }}>
+                Enter the six-digit verification code sent to your registered email address.
+              </Typography>
+              <Typography sx={{ fontSize: 14, fontWeight: 700, color: "#10233d", textAlign: "center", mb: 3 }}>
+                {otpChallenge.maskedEmail}
+              </Typography>
+              <Typography sx={{ fontSize: 13, fontWeight: 600, color: "#10233d", mb: 1 }}>
+                Verification Code *
+              </Typography>
+              <TextField
+                fullWidth
+                autoFocus
+                name="prodtrackLoginOtp"
+                autoComplete="one-time-code"
+                placeholder="000000"
+                value={otp}
+                disabled={submitting || resendingOtp || Number(otpChallenge.attemptsRemaining) <= 0}
+                error={Boolean(otpError)}
+                onChange={(event) => {
+                  setOtp(event.target.value.replace(/\D/g, "").slice(0, 6));
+                  setOtpError("");
+                }}
+                slotProps={{ htmlInput: {
+                  inputMode: "numeric", maxLength: 6,
+                  "aria-label": "Six-digit verification code",
+                  style: { textAlign: "center", fontSize: "26px", fontWeight: 700, letterSpacing: "12px" },
+                } }}
+                sx={{ mb: 1.5, "& .MuiOutlinedInput-root": { bgcolor: "#ffffff", borderRadius: 2, height: 58 } }}
+              />
+              <Typography sx={{
+                textAlign: "center", fontSize: 12.5, fontWeight: 600, mb: 2,
+                color: otpSeconds > 0 && otpChallenge.otpSent ? "#667085" : "#dc2626",
+              }}>
+                {!otpChallenge.otpSent ? "Verification code unavailable" : otpSeconds > 0 ? `OTP expires in ${formattedOtpTime}` : "OTP has expired"}
+              </Typography>
+              {otpError && <Alert severity="error" sx={{ mb: 2, fontSize: 12.5 }}>{otpError}</Alert>}
+              {otpMessage && <Alert severity={otpChallenge.otpSent ? "success" : "warning"} sx={{ mb: 2, fontSize: 12.5 }}>{otpMessage}</Alert>}
+              <Button
+                fullWidth variant="contained" type="submit"
+                disabled={submitting || resendingOtp || otp.length !== 6 || otpSeconds <= 0 || !otpChallenge.otpSent || Number(otpChallenge.attemptsRemaining) <= 0}
+                sx={{ height: 44, textTransform: "none", fontWeight: 700, bgcolor: "#2f6df0", mb: 2, "&:hover": { bgcolor: "#245ed8" } }}
+              >
+                {submitting ? "Verifying..." : "Verify OTP & Login"}
+              </Button>
+              <Box sx={{ textAlign: "center", mb: 2 }}>
+                <Typography sx={{ fontSize: 12.5, color: "#667085" }}>Didn't receive the code?</Typography>
+                <Button
+                  type="button" onClick={handleResendOtp}
+                  disabled={submitting || resendingOtp || resendSeconds > 0 || Number(otpChallenge.resendsRemaining) <= 0 || Number(otpChallenge.attemptsRemaining) <= 0}
+                  sx={{ textTransform: "none", fontSize: 13, fontWeight: 600 }}
+                >
+                  {resendingOtp ? "Sending..." : resendSeconds > 0 ? `Resend OTP in ${resendSeconds}s` : "Resend OTP"}
+                </Button>
+                <Typography sx={{ fontSize: 11.5, color: "#667085" }}>Resends remaining: {otpChallenge.resendsRemaining}</Typography>
+              </Box>
+              <Divider sx={{ mb: 2 }} />
+              <Button fullWidth type="button" disabled={submitting || resendingOtp} onClick={handleBackToLogin}
+                sx={{ textTransform: "none", fontSize: 13, color: "#667085" }}>
+                ← Back to Login
+              </Button>
+            </Box>
+          ) : (
+            <>
           {/* TITLE */}
 
           <Typography
@@ -931,6 +1105,8 @@ export default function SignIn({ onLogin }) {
                 </Box>
               ))}
             </Paper>
+          )}
+            </>
           )}
         </Box>
       </Box>

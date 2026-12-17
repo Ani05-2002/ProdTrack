@@ -164,9 +164,93 @@ const sendPasswordEmail = async ({
 };
 
 // ============================================================
+// SEND LOGIN OTP EMAIL
+// ============================================================
+
+const sendLoginOtpEmail = async ({
+  name,
+  email,
+  otp,
+  expiryMinutes = 5,
+}) => {
+
+  const otpCode = String(otp);
+
+  if (!email || !/^\d{6}$/.test(otpCode)) {
+    throw new Error("Invalid login OTP email parameters");
+  }
+
+  // Load the OTP email template.
+
+  const templatePath = path.join(
+    __dirname,
+    "../templates/loginOtp.html"
+  );
+
+  let html = await fs.promises.readFile(
+    templatePath,
+    "utf8"
+  );
+
+  // Replace template placeholders.
+
+  const templateValues = {
+    name,
+    otp: otpCode,
+    expiryMinutes,
+  };
+
+  html = html.replace(
+    /\{\{(name|otp|expiryMinutes)\}\}/g,
+    (_, key) => escapeHtml(templateValues[key])
+  );
+
+  // Plain-text version of the OTP email.
+
+  const plainText = [
+    `Dear ${name},`,
+    "",
+    "Please use the following verification code",
+    "to complete your ProdTrack login.",
+    "",
+    `Your One-Time Password: ${otpCode}`,
+    "",
+    `This code is valid for ${expiryMinutes} minutes.`,
+    "",
+    "This verification code can only be used once.",
+    "Do not share it with anyone.",
+    "",
+    "If you did not attempt to log in,",
+    "please contact your administrator.",
+    "",
+    "Regards,",
+    "ProdTrack Support Team",
+    "Kavya Consultancy",
+    "support@kavyaconsultancy.com",
+  ].join("\n");
+
+  // Send OTP through existing Rediffmail SMTP.
+
+  return transporter.sendMail({
+    from:
+      process.env.MAIL_FROM ||
+      process.env.SMTP_USER,
+
+    to: email,
+
+    subject: "ProdTrack - Login Verification Code",
+
+    text: plainText,
+
+    html,
+  });
+};
+
+// ============================================================
 // EXPORT FUNCTIONS
 // ============================================================
 
 module.exports = {
   sendPasswordEmail,
+  sendLoginOtpEmail,
 };

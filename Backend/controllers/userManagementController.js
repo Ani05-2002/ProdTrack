@@ -659,10 +659,22 @@ const createUser = async (req, res) => {
       String(email || "").trim().toLowerCase() || null;
 
     // Allow only Administrators to create Indexers without email.
-    if (!normalizedEmail && !(isIndexer && isAdministrator)) {
+    // A registered email is mandatory for every new user.
+    if (!normalizedEmail) {
       return res.status(400).json({
         success: false,
         message: "Email is required for this account",
+      });
+    }
+
+    // Validate the registered email address.
+    if (
+      normalizedEmail.length > 160 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Please enter a valid email address",
       });
     }
 
@@ -1540,6 +1552,50 @@ const updateUser = async (req, res) => {
         );
       }
     }
+
+    // ============================================================
+    // VALIDATE INDEXER EMAIL FOR MANDATORY OTP LOGIN
+    // ============================================================
+
+    const [updatedUserRows] = await connection.query(
+      `
+  SELECT
+    u.email,
+    r.code AS role_code
+  FROM users u
+  INNER JOIN role r
+    ON r.role_id = u.role_id
+  WHERE u.user_id = ?
+  LIMIT 1
+  `,
+      [userId]
+    );
+
+    const updatedUser = updatedUserRows[0];
+
+    if (
+      updatedUser &&
+      String(updatedUser.role_code).toLowerCase() === "indexer"
+    ) {
+      const registeredEmail = String(
+        updatedUser.email || ""
+      ).trim();
+
+      if (
+        !registeredEmail ||
+        registeredEmail.length > 160 ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(registeredEmail)
+      ) {
+        await connection.rollback();
+
+        return res.status(400).json({
+          success: false,
+          message:
+            "A valid email address is mandatory for Indexer OTP login.",
+        });
+      }
+    }
+
     // Update break configuration only when supplied.
 
     if (req.body.breaks !== undefined) {

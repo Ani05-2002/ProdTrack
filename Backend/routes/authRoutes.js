@@ -1,8 +1,12 @@
 const express = require("express");
 
+const { rateLimit } = require("express-rate-limit");
+
 const {
   login,
   forgotPassword,
+  verifyOtp,
+  resendOtp,
 } = require("../controllers/authController");
 
 const authenticate = require(
@@ -15,30 +19,97 @@ const allowRoles = require(
 
 const router = express.Router();
 
-// Login
-router.post("/login", login);
+// ============================================================
+// LOGIN RATE LIMIT
+// ============================================================
 
-// Forgot password does not require login token
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+
+  limit: 300,
+
+  standardHeaders: "draft-7",
+
+  legacyHeaders: false,
+
+  message: {
+    success: false,
+    message:
+      "Too many login requests. Please try again later.",
+  },
+});
+
+// ============================================================
+// OTP RATE LIMIT
+// ============================================================
+
+const otpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+
+  limit: 600,
+
+  standardHeaders: "draft-7",
+
+  legacyHeaders: false,
+
+  message: {
+    success: false,
+    message:
+      "Too many verification requests. Please try again later.",
+  },
+});
+
+// ============================================================
+// AUTHENTICATION ROUTES
+// ============================================================
+
+// Normal login and Indexer OTP generation.
+
+router.post(
+  "/login",
+  loginLimiter,
+  login
+);
+
+// Verify Indexer OTP.
+
+router.post(
+  "/verify-otp",
+  otpLimiter,
+  verifyOtp
+);
+
+// Resend Indexer OTP.
+
+router.post(
+  "/resend-otp",
+  otpLimiter,
+  resendOtp
+);
+
+// Forgot password.
+
 router.post(
   "/forgot-password",
   forgotPassword
 );
 
-// Test: any logged-in user
+// ============================================================
+// EXISTING AUTHENTICATION TEST ROUTES
+// ============================================================
+
 router.get(
   "/profile-test",
   authenticate,
   (req, res) => {
     res.json({
       success: true,
-      message:
-        "Authentication successful",
+      message: "Authentication successful",
       user: req.user,
     });
   }
 );
 
-// Test: Indexer only
 router.get(
   "/indexer-test",
   authenticate,
@@ -46,14 +117,11 @@ router.get(
   (req, res) => {
     res.json({
       success: true,
-      message:
-        "Indexer access granted",
-      user: req.user,
+      message: "Indexer access granted",
     });
   }
 );
 
-// Test: Admin only
 router.get(
   "/admin-test",
   authenticate,
@@ -61,9 +129,7 @@ router.get(
   (req, res) => {
     res.json({
       success: true,
-      message:
-        "Administrator access granted",
-      user: req.user,
+      message: "Administrator access granted",
     });
   }
 );
