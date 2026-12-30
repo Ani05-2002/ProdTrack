@@ -239,6 +239,7 @@ function TrendChart({ data }) {
           sx={{
             display: "flex",
             alignItems: "flex-end",
+            justifyContent: "space-evenly",
             gap: 2,
             width: "max-content",
             minWidth: "100%",
@@ -480,8 +481,7 @@ function BacklogRow({ name, pct, total }) {
 // Eleven columns, including Extracted Documents.
 
 const DAILY_SUMMARY_COL =
-  "130px 210px 420px 110px 120px 180px 100px 100px 170px 190px 170px";
-
+  "92px minmax(125px, 160px) minmax(185px, 235px) minmax(74px, 1fr) minmax(84px, 1fr) minmax(66px, 1fr) minmax(68px, 1fr) minmax(68px, 1fr) minmax(66px, 1fr) minmax(66px, 1fr) minmax(66px, 1fr)";
 function ProjectDailySummaryTable({
   rows,
   page,
@@ -507,10 +507,12 @@ function ProjectDailySummaryTable({
             gridTemplateColumns: DAILY_SUMMARY_COL,
 
             // Updated width for Extracted Documents.
-            minWidth: 2030,
+            minWidth: 1050,
+            boxSizing: "border-box",
+            columnGap: "6px",
 
-            px: 2,
-            py: 1.2,
+            px: 1.5,
+            py: 0.8,
             bgcolor: "#f8fafc",
             borderBottom: `1px solid ${LINE2}`,
           }}
@@ -521,15 +523,12 @@ function ProjectDailySummaryTable({
             "REPORTING CATEGORY",
             "RECEIVED",
             "COMPLETED",
-
-            // NEW COLUMN
-            "EXTRACTED DOCUMENTS",
-
+            "EXT DOC",
             "BACKLOG",
             "PENDING",
-            "BATCHES RECEIVED",
-            "BATCHES PROCESSED",
-            "PENDING BATCHES",
+            "BAT REC",
+            "BAT PRO",
+            "PEN BAT",
           ].map((column) => (
             <Typography
               key={column}
@@ -567,10 +566,12 @@ function ProjectDailySummaryTable({
               sx={{
                 display: "grid",
                 gridTemplateColumns: DAILY_SUMMARY_COL,
-                minWidth: 2030,
+                minWidth: 1050,
+                boxSizing: "border-box",
+                columnGap: "6px",
                 alignItems: "center",
-                px: 2,
-                py: 1.3,
+                px: 1.5,
+                py: 0.85,
                 borderBottom: `1px solid ${LINE2}`,
 
                 "&:hover": {
@@ -609,8 +610,8 @@ function ProjectDailySummaryTable({
                   width: "100%",
                   whiteSpace: "normal",
                   overflowWrap: "break-word",
-                  lineHeight: 1.6,
-                  pr: 3,
+                  lineHeight: 1.35,
+                  pr: 0.5,
                   boxSizing: "border-box",
                 }}
               >
@@ -729,9 +730,9 @@ function ProjectDailySummaryTable({
             display: "flex",
             alignItems: "center",
             justifyContent: "flex-end",
-            gap: 2,
-            px: 2,
-            py: 1.4,
+            gap: 1,
+            px: 1.5,
+            py: 0.7,
             borderTop: `1px solid ${LINE2}`,
           }}
         >
@@ -1193,11 +1194,7 @@ export default function Dashboard({ onNavigate }) {
               pb: 0.5,
 
               // Show up to 10 project rows
-              maxHeight: {
-                xs: 708,
-                sm: 468,
-              },
-
+              maxHeight: 320,
               // Enable vertical scrolling
               overflowY: "auto",
               overflowX: "hidden",

@@ -1,5 +1,8 @@
 const db = require("../config/db");
-const { TEAM_LEAD_ROLE_SQL } = require("../utils/roleSql");
+const {
+  TEAM_LEAD_ROLE_SQL,
+  normalizeRoleCode,
+} = require("../utils/roleSql");
 const bcrypt = require("bcryptjs");
 const {
   sendPasswordEmail,
@@ -122,23 +125,33 @@ const sendUserSaveError = (res, error, action) => {
 // ============================================================
 // SHIFT MANAGEMENT
 // ============================================================
+// Indexers and Team Leaders require shifts.
 
-const isIndexerRole = (roleCode) =>
-  String(roleCode || "").trim().toLowerCase() === "indexer";
+const requiresShift = (roleCode) =>
+  ["indexer", "lead"].includes(
+    normalizeRoleCode(roleCode)
+  );
 
-const validateIndexerShift = async (
+
+const validateUserShift = async (
   roleCode,
   shiftId,
   required = false
 ) => {
-  if (!isIndexerRole(roleCode)) {
+
+  // Other roles do not require shifts.
+
+  if (!requiresShift(roleCode)) {
     return { shiftId: null };
   }
 
-  // Allow omitted shifts during rollout when not required.
+  // Preserve existing shifts during partial user updates.
+
   if (shiftId === undefined && !required) {
     return { shiftId: undefined };
   }
+
+  // Validate the selected shift ID.
 
   if (
     !["number", "string"].includes(typeof shiftId) ||
@@ -146,9 +159,11 @@ const validateIndexerShift = async (
     !Number.isSafeInteger(Number(shiftId))
   ) {
     return {
-      error: "Please select a valid Indexer shift",
+      error: "Please select a valid shift",
     };
   }
+
+  // Check whether the shift exists in Shift Master.
 
   const [rows] = await db.query(
     `
@@ -631,11 +646,12 @@ const createUser = async (req, res) => {
       String(roleRows[0].code).toLowerCase() === "indexer";
 
 
-    // Validate the selected Indexer shift.
+    // Validate the shift for Indexers and Team Leaders.
 
-    const shiftResult = await validateIndexerShift(
+    const shiftResult = await validateUserShift(
       roleRows[0].code,
-      shiftId
+      shiftId,
+      true
     );
 
     if (shiftResult.error) {
@@ -1285,15 +1301,15 @@ const updateUser = async (req, res) => {
     }
 
 
-    // Validate the selected shift for Indexers.
+    // Validate the shift for Indexers and Team Leaders.
 
-    const shiftResult = await validateIndexerShift(
+    const shiftResult = await validateUserShift(
       effectiveRoleCode,
       shiftId,
 
-      // Require a shift when changing another role to Indexer.
-      isIndexerRole(effectiveRoleCode) &&
-      !isIndexerRole(existingUser[0].role_code)
+      // Require a shift when moving to a shift-based role.
+      requiresShift(effectiveRoleCode) &&
+      !requiresShift(existingUser[0].role_code)
     );
 
     if (shiftResult.error) {

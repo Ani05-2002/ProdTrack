@@ -266,16 +266,23 @@ function TrendChartCoreTeam({ trend, targetConfigured }) {
 // Displays live workflow distribution data using the original donut-chart UI.
 function StatusChartCoreTeam({ distribution }) {
   // Uses safe zero values until the backend response finishes loading.
-  const completed = distribution?.completed ?? 0;
-  const pending = distribution?.pending ?? 0;
-  const inReview = distribution?.inReview ?? 0;
-  const completionRate = distribution?.completionRate ?? 0;
-  const received = distribution?.received ?? 0;
+  const completed = Number(distribution?.completed ?? 0);
+  const pending = Number(distribution?.pending ?? 0);
+  const inReview = Number(distribution?.inReview ?? 0);
+  const completionRate = Number(distribution?.completionRate ?? 0);
 
-  // Calculates the donut percentages from the live backend values.
-  const completedPercent = received > 0 ? (completed / received) * 100 : 0;
+  // Uses the total of the displayed workflow buckets, including processed backlog.
+  const distributionTotal = completed + pending + inReview;
+
+  const completedPercent =
+    distributionTotal > 0
+      ? (completed / distributionTotal) * 100
+      : 0;
+
   const pendingPercent =
-    received > 0 ? ((completed + pending) / received) * 100 : 0;
+    distributionTotal > 0
+      ? ((completed + pending) / distributionTotal) * 100
+      : 0;
 
   return (
     <Box
@@ -300,11 +307,14 @@ function StatusChartCoreTeam({ distribution }) {
           flexShrink: 0,
           borderRadius: "50%",
           // Keeps the original donut colors while using live status percentages.
-          background: `conic-gradient(
-            #20a36b 0 ${completedPercent}%,
-            #e09a20 ${completedPercent}% ${pendingPercent}%,
-            #3478ed ${pendingPercent}% 100%
-          )`,
+          background:
+            distributionTotal > 0
+              ? `conic-gradient(
+                  #20a36b 0 ${completedPercent}%,
+                  #e09a20 ${completedPercent}% ${pendingPercent}%,
+                  #3478ed ${pendingPercent}% 100%
+                )`
+              : "#e2e8f0",
           display: "grid",
           placeItems: "center",
         }}
@@ -332,7 +342,7 @@ function StatusChartCoreTeam({ distribution }) {
               color: "#667085",
             }}
           >
-            Completed
+            {distributionTotal > 0 ? "Reviewed" : "No data"}
           </small>
         </Box>
       </Box>
@@ -352,7 +362,7 @@ function StatusChartCoreTeam({ distribution }) {
           >
             ■
           </b>{" "}
-          Completed · {completed}
+          Reviewed / Locked · {completed}
         </span>
         <span>
           <b
@@ -593,7 +603,7 @@ function AnalyticsKpisCoreTeam() {
         `${analyticsSummary?.completionRate ?? 0}%`,
       ],
       [
-        "Average Productivity",
+        "Average Productivity (Docs per Worker-Day)",
         analyticsSummary?.averageProductivity ?? 0,
       ],
       [
@@ -604,6 +614,10 @@ function AnalyticsKpisCoreTeam() {
         "Production Days",
         analyticsSummary?.productionDays ?? 0,
       ],
+      [
+        "Personal Production Worker-Days",
+        analyticsSummary?.personalProductionDays ?? 0,
+      ],
 
       [],
       ["STATUS DISTRIBUTION"],
@@ -611,7 +625,7 @@ function AnalyticsKpisCoreTeam() {
 
       // Adds the live workflow distribution values.
       [
-        "Completed",
+        "Reviewed / Locked",
         statusDistribution?.completed ?? 0,
       ],
       [
@@ -666,21 +680,19 @@ function AnalyticsKpisCoreTeam() {
       [
         "Employee ID",
         "Employee",
-        "Received",
+        "Role",
         "Completed",
         "Production Days",
-        "Productivity",
-        "Average Daily Productivity",
+        "Average Daily Productivity (Docs/Day)",
       ],
 
-      // Adds every currently displayed top performer.
+      // Adds Indexers and Team Leaders with personal production.
       ...topPerformers.map((performer) => [
         performer.employee_id,
         performer.name,
-        performer.received ?? 0,
+        performer.role_name || "—",
         performer.completed ?? 0,
         performer.productionDays ?? 0,
-        `${performer.productivity ?? 0}%`,
         performer.averageDailyProductivity ?? 0,
       ]),
     ];
@@ -820,11 +832,11 @@ function AnalyticsKpisCoreTeam() {
       <CoreMetricCards
         items={[
           [
-            "Received (mo.)",
+            "Received",
             analyticsSummary?.totalReceived?.toLocaleString() ?? "0",
           ],
           [
-            "Completed (mo.)",
+            "Completed",
             analyticsSummary?.totalCompleted?.toLocaleString() ?? "0",
           ],
           [
@@ -832,10 +844,10 @@ function AnalyticsKpisCoreTeam() {
             analyticsSummary?.backlog?.toLocaleString() ?? "0",
           ],
           [
-            "Avg. productivity",
-            analyticsSummary?.averageProductivity !== undefined
-              ? `${analyticsSummary.averageProductivity}`
-              : "0",
+            "Avg. docs / worker-day",
+            Number(
+              analyticsSummary?.averageProductivity ?? 0
+            ).toLocaleString(),
           ],
         ]}
       />
@@ -985,12 +997,13 @@ function AnalyticsKpisCoreTeam() {
             </Box>
           </Box>
         </SectionCard>
-        <SectionCard title="Top performers — this month">
+        <SectionCard title="Top performers">
 
           <Box
             sx={{
               display: "grid",
-              gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+              gridTemplateColumns:
+                "minmax(0, 1.5fr) minmax(0, 0.75fr) minmax(0, 1fr)",
               width: "100%",
               minWidth: 0,
               boxSizing: "border-box",
@@ -1006,7 +1019,7 @@ function AnalyticsKpisCoreTeam() {
           >
             <span>EMPLOYEE</span>
             <span>COMPLETED</span>
-            <span>PRODUCTIVITY</span>
+            <span>AVG. DOCS / DAY</span>
           </Box>
 
 
@@ -1025,7 +1038,8 @@ function AnalyticsKpisCoreTeam() {
                 key={performer.id}
                 sx={{
                   display: "grid",
-                  gridTemplateColumns: "repeat(3, minmax(max-content, 1fr))",
+                  gridTemplateColumns:
+                    "minmax(0, 1.5fr) minmax(0, 0.75fr) minmax(0, 1fr)",
                   alignItems: "center",
                   px: 2,
                   py: 1.1,
@@ -1034,16 +1048,35 @@ function AnalyticsKpisCoreTeam() {
                   gap: 1,
                 }}
               >
-                <Person initials={initials} name={performer.name} />
+                <Person
+                  initials={initials}
+                  name={
+                    <Box sx={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                      <Box>{performer.name}</Box>
 
-                <span>{performer.completed}</span>
+                      <Typography
+                        component="div"
+                        sx={{ fontSize: 10, color: "#667085" }}
+                      >
+                        {performer.role_name || "—"}
+                      </Typography>
+                    </Box>
+                  }
+                />
+
+                <span>
+                  {Number(performer.completed ?? 0).toLocaleString()}
+                </span>
 
                 <Chip
-                  label={`${performer.productivity}%`}
+                  label={Number(
+                    performer.averageDailyProductivity ?? 0
+                  ).toLocaleString()}
                   size="small"
                   color="success"
                   sx={{
-                    width: 43,
+                    width: "fit-content",
+                    maxWidth: "100%",
                     fontSize: 10,
                     fontWeight: 800,
                   }}

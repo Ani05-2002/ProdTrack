@@ -1,4 +1,5 @@
 const db = require("../../config/db");
+const AUTO_COUNTS_FROM = "2026-12-07";
 
 const getIndexerDashboard = async (req, res) => {
   try {
@@ -7,25 +8,85 @@ const getIndexerDashboard = async (req, res) => {
     // ── 1. STAT CARDS ─────────────────────────────────────────
     const [productionRows] = await db.query(
       `
-      SELECT
-        COALESCE(SUM(docs_received), 0)  AS total_received,
-        COALESCE(SUM(docs_completed), 0) AS total_completed,
-        -- Calculates pending safely when completed can be greater than received.
-          COALESCE(SUM(GREATEST(CAST(docs_received AS SIGNED) - CAST(docs_completed AS SIGNED),0)),0) AS total_pending
-      FROM daily_entry
-      WHERE user_id = ?
-      `,
-      [userId]
+  SELECT
+    COALESCE(
+      SUM(de.docs_received),
+      0
+    ) AS total_received,
+
+    COALESCE(
+      SUM(de.docs_completed),
+      0
+    ) AS total_completed,
+
+    COALESCE(
+      SUM(
+        GREATEST(
+          CAST(de.docs_received AS SIGNED) -
+          CAST(de.docs_completed AS SIGNED),
+          0
+        )
+      ),
+      0
+    ) AS total_pending
+
+  FROM daily_entry de
+
+  JOIN entry_status es
+    ON es.status_id = de.status_id
+
+  WHERE de.user_id = ?
+    AND de.entry_type = 'personal'
+
+    AND es.code IN (
+      'submitted',
+      'reviewed',
+      'locked'
+    )
+
+    AND (
+      de.production_date >= ?
+      OR es.code IN ('reviewed', 'locked')
+    )
+  `,
+      [
+        userId,
+        AUTO_COUNTS_FROM,
+      ]
     );
     //
     const [todayRows] = await db.query(
       `
-      SELECT COALESCE(SUM(docs_completed), 0) AS today_productivity
-      FROM daily_entry
-      WHERE user_id = ?
-        AND production_date = CURDATE()
-      `,
-      [userId]
+  SELECT
+    COALESCE(
+      SUM(de.docs_completed),
+      0
+    ) AS today_productivity
+
+  FROM daily_entry de
+
+  JOIN entry_status es
+    ON es.status_id = de.status_id
+
+  WHERE de.user_id = ?
+    AND de.entry_type = 'personal'
+    AND de.production_date = CURDATE()
+
+    AND es.code IN (
+      'submitted',
+      'reviewed',
+      'locked'
+    )
+
+    AND (
+      de.production_date >= ?
+      OR es.code IN ('reviewed', 'locked')
+    )
+  `,
+      [
+        userId,
+        AUTO_COUNTS_FROM,
+      ]
     );
 
     const [projectCountRows] = await db.query(
@@ -239,10 +300,10 @@ const getIndexerDashboard = async (req, res) => {
     const acknowledgementBanner =
       pendingAcknowledgements.length > 0
         ? {
-            show: true,
-            title: pendingAcknowledgements[0].name,
-            message: "needs your acknowledgement before you can submit entries.",
-          }
+          show: true,
+          title: pendingAcknowledgements[0].name,
+          message: "needs your acknowledgement before you can submit entries.",
+        }
         : { show: false, title: null, message: null };
 
     return res.status(200).json({

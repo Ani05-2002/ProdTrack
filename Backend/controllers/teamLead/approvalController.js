@@ -103,6 +103,7 @@ const getPendingApprovals = async (req, res) => {
         cr.request_id AS id,
         cr.request_id,
         cr.entry_id,
+        de.entry_type,
 
         DATE_FORMAT(
           cr.production_date,
@@ -193,16 +194,16 @@ const approveCorrectionRequest = async (req, res) => {
   try {
     const reviewerId = req.user.id;
     const role = req.user.role;
-    // Checks the current Locking Rules setting before allowing rejection.
-    const canReject =
+    // Checks the current Locking Rules setting before allowing approval.
+    const canApprove =
       await canReviewCorrection(role);
 
-    // Blocks rejection when the saved rule does not allow this role.
-    if (!canReject) {
+    // Blocks approval when the saved rule does not allow this role.
+    if (!canApprove) {
       return res.status(403).json({
         success: false,
         message:
-          "You are not allowed to reject corrections under the current Locking Rules",
+          "You are not allowed to approve corrections under the current Locking Rules",
       });
     }
 
@@ -275,13 +276,19 @@ const approveCorrectionRequest = async (req, res) => {
 
         de.docs_received,
         de.docs_completed,
+        de.entry_type,
+        de.user_id AS entry_owner_id,
 
+        es.code AS entry_status,
         cs.code AS status
 
       FROM correction_request cr
 
       JOIN daily_entry de
         ON de.entry_id = cr.entry_id
+
+      JOIN entry_status es
+        ON es.status_id = de.status_id
 
       JOIN correction_status cs
         ON cs.status_id = cr.status_id
@@ -303,6 +310,44 @@ const approveCorrectionRequest = async (req, res) => {
 
     if (requests[0].status !== "pending") {
       reject(409, "Correction request has already been reviewed");
+    }
+
+    // Only locked personal entries can receive these corrections.
+    if (requests[0].entry_type !== "personal") {
+      reject(
+        400,
+        "Corrections are allowed only for personal daily entries"
+      );
+    }
+
+    // Verify that the request belongs to the original entry owner.
+    if (
+      Number(requests[0].entry_owner_id) !==
+      Number(requests[0].requested_by)
+    ) {
+      reject(
+        403,
+        "Correction request does not belong to the original entry owner"
+      );
+    }
+
+    // The entry must still be locked.
+    if (requests[0].entry_status !== "locked") {
+      reject(
+        409,
+        "The original daily entry is no longer locked"
+      );
+    }
+
+    // Team Leaders cannot approve their own locked-entry corrections.
+    if (
+      role === "teamLead" &&
+      Number(requests[0].requested_by) === Number(reviewerId)
+    ) {
+      reject(
+        403,
+        "Your own correction request must be reviewed by an authorized approver"
+      );
     }
 
     const [statuses] = await connection.query(
@@ -355,7 +400,13 @@ const approveCorrectionRequest = async (req, res) => {
       .trim()
       .toLowerCase();
 
-    const columnName = editableFields[requestedField];
+    const columnName =
+      Object.prototype.hasOwnProperty.call(
+        editableFields,
+        requestedField
+      )
+        ? editableFields[requestedField]
+        : null;
 
     if (!columnName) {
       reject(
@@ -369,15 +420,17 @@ const approveCorrectionRequest = async (req, res) => {
     );
 
     if (
+      requests[0].new_value === null ||
+      String(requests[0].new_value).trim() === "" ||
       !Number.isSafeInteger(correctedValue) ||
-      correctedValue < 0
+      correctedValue < 0 ||
+      correctedValue > 4294967295
     ) {
       reject(
         400,
-        "The corrected value must be a non-negative integer"
+        "The corrected value must be a valid non-negative production count"
       );
     }
-
 
     const [dailyEntryResult] =
       await connection.query(
@@ -385,10 +438,13 @@ const approveCorrectionRequest = async (req, res) => {
     UPDATE daily_entry
     SET ${columnName} = ?
     WHERE entry_id = ?
+      AND user_id = ?
+      AND entry_type = 'personal'
     `,
         [
           correctedValue,
           requests[0].entry_id,
+          requests[0].requested_by,
         ]
       );
 
@@ -499,6 +555,19 @@ const rejectCorrectionRequest = async (req, res) => {
   try {
     const reviewerId = req.user.id;
     const role = req.user.role;
+
+    // Check whether the current Locking Rules allow rejection.
+    const canReject =
+      await canReviewCorrection(role);
+
+    if (!canReject) {
+      return res.status(403).json({
+        success: false,
+        message:
+          "You are not allowed to reject corrections under the current Locking Rules",
+      });
+    }
+
     const requestId = Number(req.params.id);
 
     const reviewComment = String(
@@ -607,6 +676,16 @@ const rejectCorrectionRequest = async (req, res) => {
       );
     }
 
+    // Team Leaders cannot reject their own locked-entry corrections.
+    if (
+      role === "teamLead" &&
+      Number(requests[0].requested_by) === Number(reviewerId)
+    ) {
+      reject(
+        403,
+        "Your own correction request must be reviewed by an authorized approver"
+      );
+    }
     const [statuses] = await connection.query(
       `
       SELECT status_id
@@ -910,6 +989,8 @@ const getCorrectionHistory = async (req, res) => {
       `
         SELECT
           cr.request_id,
+          cr.entry_id,
+          de.entry_type,
           p.project_name,
           CONCAT_WS(
           ' / ',

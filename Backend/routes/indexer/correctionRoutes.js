@@ -1,46 +1,48 @@
 const express = require("express");
 
-const authenticate = require("../../middleware/authMiddleware");
-const allowRoles = require("../../middleware/roleMiddleware");
+const authenticate = require(
+  "../../middleware/authMiddleware"
+);
+
+const allowRoles = require(
+  "../../middleware/roleMiddleware"
+);
 
 const {
   createCorrectionRequest,
   getMyCorrectionRequests,
   getLockedEntries,
-} = require("../../controllers/indexer/correctionController");
+} = require(
+  "../../controllers/indexer/correctionController"
+);
 
 const router = express.Router();
 
-// Gets the logged-in Indexer's locked entries for the correction form
+// Get the user's locked personal daily entries.
+
 router.get(
   "/locked-entries",
   authenticate,
-  allowRoles("indexer"),
+  allowRoles("indexer", "teamLead"),
   getLockedEntries
 );
 
-// Gets correction requests created by the logged-in Indexer
+// Get the user's own correction requests.
+
 router.get(
   "/my",
   authenticate,
-  allowRoles("indexer"),
+  allowRoles("indexer", "teamLead"),
   getMyCorrectionRequests
 );
 
-// Allows an Indexer to submit a correction request
+// Submit a correction request for a locked personal entry.
+
 router.post(
   "/",
   authenticate,
-  allowRoles("indexer"),
+  allowRoles("indexer", "teamLead"),
   createCorrectionRequest
 );
 
-router.get(
-  "/locked-entries",
-  authenticate,
-  allowRoles("indexer"),
-  getLockedEntries
-);
-
 module.exports = router;
-

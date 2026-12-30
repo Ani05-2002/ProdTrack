@@ -43,22 +43,19 @@ const router = express.Router();
 router.get(
   "/restriction-status",
   authenticate,
-  allowRoles("indexer"),
+  allowRoles("indexer", "teamLead"),
   getRestrictionStatus
 );
-
 
 // ============================================================
 // NEW: CHECK SHIFT SUBMISSION AVAILABILITY
 // ============================================================
-
 router.get(
   "/shift-submission-status",
   authenticate,
-  allowRoles("indexer"),
+  allowRoles("indexer", "teamLead"),
   getShiftSubmissionStatus
 );
-
 
 // Get pending Team Lead reviews.
 
@@ -130,7 +127,7 @@ router.get(
 router.get(
   "/projects/:projectId/team-lead-categories",
   authenticate,
-  allowRoles("indexer"),
+  allowRoles("indexer", "teamLead"),
   getProjectTeamLeadCategories
 );
 
@@ -140,10 +137,9 @@ router.get(
 router.post(
   "/projects/:projectId/team-lead-categories",
   authenticate,
-  allowRoles("indexer"),
+  allowRoles("indexer", "teamLead"),
   getProjectTeamLeadCategories
 );
-
 
 // Update existing entry.
 

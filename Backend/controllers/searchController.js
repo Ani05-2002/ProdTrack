@@ -232,81 +232,101 @@ const globalSearch = async (req, res) => {
     // ========================================================
     // 3. SEARCH DAILY ENTRIES
     // ========================================================
+const entryDateCondition = date
+  ? "OR de.production_date = ?"
+  : "";
 
-    const entryDateCondition = date
-      ? "OR de.production_date = ?"
-      : "";
+// Team Leader can access their own personal and team
+// entries, along with submitted entries of their team.
 
-    const [entries] = await db.execute(
-      `
-      SELECT
-        CAST(de.entry_id AS CHAR) AS id,
-
-        CONCAT(
-          u.full_name,
-          ' - ',
-          p.project_name
-        ) AS title,
-
-        COALESCE(
-          NULLIF(de.batch_ref, ''),
-          DATE_FORMAT(
-            de.production_date,
-            '%d-%m-%Y'
-          )
-        ) AS code,
-
-        'entry' AS type,
-
-        DATE_FORMAT(
-          de.production_date,
-          '%Y-%m-%d'
-        ) AS productionDate,
-
-        es.code AS status
-
-      FROM daily_entry de
-
-      JOIN users u
-        ON u.user_id = de.user_id
-
-      JOIN role r
-        ON r.role_id = u.role_id
-
-      JOIN project p
-        ON p.project_id = de.project_id
-
-      JOIN entry_status es
-        ON es.status_id = de.status_id
-
-      WHERE (
-        u.full_name LIKE ?
-        OR p.project_name LIKE ?
-        OR de.batch_ref LIKE ?
-        ${entryDateCondition}
+const entryScope = isLead
+  ? `
+    AND (
+      de.user_id = ?
+      OR (
+        de.entry_type = 'personal'
+        AND u.team_lead_id = ?
+        AND es.code IN (
+          'submitted',
+          'reviewed',
+          'locked'
+        )
       )
+    )
+  `
+  : "";
 
-      AND (
-        ${INDEXER_ROLE_SQL}
-        OR ${TEAM_LEAD_ROLE_SQL}
+const [entries] = await db.execute(
+  `
+  SELECT
+    CAST(de.entry_id AS CHAR) AS id,
+
+    de.entry_type AS entryType,
+    de.user_id AS userId,
+    de.project_id AS projectId,
+
+    CONCAT(
+      u.full_name,
+      ' - ',
+      p.project_name
+    ) AS title,
+
+    COALESCE(
+      NULLIF(de.batch_ref, ''),
+      DATE_FORMAT(
+        de.production_date,
+        '%d-%m-%Y'
       )
+    ) AS code,
 
-      ${teamFilter}
+    'entry' AS type,
 
-      ORDER BY
-        de.production_date DESC,
-        de.entry_id DESC
+    DATE_FORMAT(
+      de.production_date,
+      '%Y-%m-%d'
+    ) AS productionDate,
 
-      LIMIT ${PER_CATEGORY_LIMIT}
-      `,
-      [
-        like,
-        like,
-        like,
-        ...(date ? [date] : []),
-        ...teamArgs,
-      ]
-    );
+    es.code AS status
+
+  FROM daily_entry de
+
+  JOIN users u
+    ON u.user_id = de.user_id
+
+  JOIN project p
+    ON p.project_id = de.project_id
+
+  JOIN entry_status es
+    ON es.status_id = de.status_id
+
+  WHERE (
+    u.full_name LIKE ?
+    OR p.project_name LIKE ?
+    OR de.batch_ref LIKE ?
+    ${entryDateCondition}
+  )
+
+  AND de.entry_type IN (
+    'personal',
+    'team'
+  )
+
+  ${entryScope}
+
+  ORDER BY
+    de.production_date DESC,
+    de.entry_id DESC
+
+  LIMIT ${PER_CATEGORY_LIMIT}
+  `,
+  [
+    like,
+    like,
+    like,
+    ...(date ? [date] : []),
+    ...(isLead ? [userId, userId] : []),
+  ]
+);
 
     // ========================================================
     // 4. SEARCH DAILY WORK STATEMENTS

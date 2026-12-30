@@ -1,6 +1,35 @@
 // Imports the shared MySQL database connection.
 const db = require("../config/db");
 
+const AUTO_COUNTS_FROM = "2026-12-07";
+
+const ELIGIBLE_STATUSES_SQL =
+  "es.code IN ('submitted', 'reviewed', 'locked')";
+
+const PERSONAL_PRODUCTION_SQL = `
+  de.entry_type = 'personal'
+  AND (
+    de.production_date >= '${AUTO_COUNTS_FROM}'
+    OR es.code IN ('reviewed', 'locked')
+  )
+`;
+
+const RECEIVED_TOTAL_SQL = `
+  COALESCE(SUM(CASE
+    WHEN de.entry_type = 'team'
+    THEN de.docs_received
+    ELSE 0
+  END), 0)
+`;
+
+const COMPLETED_TOTAL_SQL = `
+  COALESCE(SUM(CASE
+    WHEN ${PERSONAL_PRODUCTION_SQL}
+    THEN de.docs_completed
+    ELSE 0
+  END), 0)
+`;
+
 
 // ============================================================
 // MONTH FILTER HELPER
@@ -29,12 +58,10 @@ const getMonthFilter = (req, column = "production_date") => {
 
   // Filters rows to the requested production month.
   return {
-    clause: `WHERE DATE_FORMAT(${column}, '%Y-%m') = ?`,
+    clause: `AND DATE_FORMAT(${column}, '%Y-%m') = ?`,
     params: [month],
   };
 };
-
-
 // ============================================================
 // 1. ANALYTICS SUMMARY
 // ============================================================
@@ -45,19 +72,38 @@ const getAnalyticsSummary = async (req, res) => {
     // Gets the optional month filter for the daily_entry production date.
     const monthFilter = getMonthFilter(
       req,
-      "production_date"
+      "de.production_date"
     );
 
     // Calculates production totals for the selected month or all available data.
     const [productionRows] = await db.query(
       `
-      SELECT
-        COALESCE(SUM(docs_received), 0) AS totalReceived,
-        COALESCE(SUM(docs_completed), 0) AS totalCompleted,
-        COUNT(DISTINCT production_date) AS productionDays
-      FROM daily_entry
-      ${monthFilter.clause}
-      `,
+  SELECT
+    ${RECEIVED_TOTAL_SQL} AS totalReceived,
+
+    ${COMPLETED_TOTAL_SQL} AS totalCompleted,
+
+    COUNT(DISTINCT de.production_date)
+      AS productionDays,
+
+    COUNT(DISTINCT CASE
+      WHEN ${PERSONAL_PRODUCTION_SQL}
+      THEN CONCAT(
+        de.user_id,
+        '-',
+        de.production_date
+      )
+    END) AS personalProductionDays
+
+  FROM daily_entry de
+
+  JOIN entry_status es
+    ON es.status_id = de.status_id
+
+  WHERE ${ELIGIBLE_STATUSES_SQL}
+
+  ${monthFilter.clause}
+  `,
       monthFilter.params
     );
 
@@ -102,17 +148,21 @@ const getAnalyticsSummary = async (req, res) => {
     const completionRate =
       totalReceived > 0
         ? Math.round(
-            (totalCompleted / totalReceived) * 100
-          )
+          (totalCompleted / totalReceived) * 100
+        )
         : 0;
 
-    // Calculates average completed production per active Indexer per production day.
+    // Counts actual personal production worker-days.
+    const personalProductionDays = Number(
+      productionRows[0]?.personalProductionDays || 0
+    );
+
+    // Calculates average daily personal productivity.
     const averageProductivity =
-      activeIndexers > 0 && productionDays > 0
+      personalProductionDays > 0
         ? Math.round(
-            totalCompleted /
-              (activeIndexers * productionDays)
-          )
+          totalCompleted / personalProductionDays
+        )
         : 0;
 
     // Returns the Analytics summary response.
@@ -127,6 +177,7 @@ const getAnalyticsSummary = async (req, res) => {
         averageProductivity,
         activeIndexers,
         productionDays,
+        personalProductionDays,
       },
     });
   } catch (error) {
@@ -155,48 +206,41 @@ const getMonthlyAnalytics = async (req, res) => {
   try {
     // Groups production information by production month.
     const [monthly] = await db.query(`
-      SELECT
-        DATE_FORMAT(
-          production_date,
-          '%Y-%m'
-        ) AS month_key,
+  SELECT
+    DATE_FORMAT(
+      de.production_date,
+      '%Y-%m'
+    ) AS month_key,
 
-        DATE_FORMAT(
-          production_date,
-          '%b %Y'
-        ) AS month_name,
+    DATE_FORMAT(
+      de.production_date,
+      '%b %Y'
+    ) AS month_name,
 
-        COALESCE(
-          SUM(docs_received),
-          0
-        ) AS received,
+    ${RECEIVED_TOTAL_SQL} AS received,
 
-        COALESCE(
-          SUM(docs_completed),
-          0
-        ) AS completed,
+    ${COMPLETED_TOTAL_SQL} AS completed,
 
-        GREATEST(
-          COALESCE(SUM(docs_received), 0)
-          -
-          COALESCE(SUM(docs_completed), 0),
-          0
-        ) AS backlog
+    GREATEST(
+      CAST(${RECEIVED_TOTAL_SQL} AS SIGNED)
+      -
+      CAST(${COMPLETED_TOTAL_SQL} AS SIGNED),
+      0
+    ) AS backlog
 
-      FROM daily_entry
+  FROM daily_entry de
 
-      GROUP BY
-        DATE_FORMAT(
-          production_date,
-          '%Y-%m'
-        ),
-        DATE_FORMAT(
-          production_date,
-          '%b %Y'
-        )
+  JOIN entry_status es
+    ON es.status_id = de.status_id
 
-      ORDER BY month_key ASC
-    `);
+  WHERE ${ELIGIBLE_STATUSES_SQL}
+
+  GROUP BY
+    DATE_FORMAT(de.production_date, '%Y-%m'),
+    DATE_FORMAT(de.production_date, '%b %Y')
+
+  ORDER BY month_key ASC
+`);
 
     // Converts MySQL numeric values into normal JavaScript numbers.
     const formattedMonthly = monthly.map(
@@ -263,72 +307,57 @@ const getProjectComparison = async (req, res) => {
 
     // Builds the complete Project Comparison SQL query.
     const projectComparisonQuery = `
-      SELECT
-        p.project_id AS id,
-        p.project_code,
-        p.project_name,
+  SELECT
+    p.project_id AS id,
+    p.project_code,
+    p.project_name,
 
-        COALESCE(
-          SUM(de.docs_received),
-          0
-        ) AS received,
+    COALESCE(t.received, 0) AS received,
 
-        COALESCE(
-          SUM(de.docs_completed),
-          0
-        ) AS completed,
+    COALESCE(t.completed, 0) AS completed,
 
-        GREATEST(
-          COALESCE(
-            SUM(de.docs_received),
-            0
-          )
-          -
-          COALESCE(
-            SUM(de.docs_completed),
-            0
-          ),
-          0
-        ) AS backlog,
+    GREATEST(
+      CAST(COALESCE(t.received, 0) AS SIGNED)
+      -
+      CAST(COALESCE(t.completed, 0) AS SIGNED),
+      0
+    ) AS backlog,
 
-        CASE
-          WHEN COALESCE(
-            SUM(de.docs_received),
-            0
-          ) > 0
+    CASE
+      WHEN t.received > 0
+      THEN ROUND(
+        (t.completed / t.received) * 100
+      )
+      ELSE 0
+    END AS completion_rate
 
-          THEN ROUND(
-            (
-              COALESCE(
-                SUM(de.docs_completed),
-                0
-              )
-              /
-              COALESCE(
-                SUM(de.docs_received),
-                0
-              )
-            ) * 100
-          )
+  FROM project p
 
-          ELSE 0
-        END AS completion_rate
+  LEFT JOIN (
+    SELECT
+      de.project_id,
 
-      FROM project p
+      ${RECEIVED_TOTAL_SQL} AS received,
 
-      LEFT JOIN daily_entry de
-        ON de.project_id = p.project_id
-        ${monthJoinCondition}
+      ${COMPLETED_TOTAL_SQL} AS completed
 
-      GROUP BY
-        p.project_id,
-        p.project_code,
-        p.project_name
+    FROM daily_entry de
 
-      ORDER BY
-        completed DESC,
-        p.project_name ASC
-    `;
+    JOIN entry_status es
+      ON es.status_id = de.status_id
+
+    WHERE ${ELIGIBLE_STATUSES_SQL}
+
+    ${monthJoinCondition}
+
+    GROUP BY de.project_id
+
+  ) t ON t.project_id = p.project_id
+
+  ORDER BY
+    completed DESC,
+    p.project_name ASC
+`;
 
     // Executes the query and safely replaces the ? placeholder with the selected month.
     const [projects] = await db.query(
@@ -408,48 +437,70 @@ const getTopPerformers = async (req, res) => {
 
     // Builds the Top Performers SQL query.
     const topPerformersQuery = `
-      SELECT
-        u.user_id AS id,
-        u.emp_code AS employee_id,
-        u.full_name AS name,
+  SELECT
+    u.user_id AS id,
+    u.emp_code AS employee_id,
+    u.full_name AS name,
+    r.name AS role_name,
 
-        COALESCE(
-          SUM(de.docs_received),
-          0
-        ) AS received,
+    COALESCE(t.received, 0) AS received,
 
-        COALESCE(
-          SUM(de.docs_completed),
-          0
-        ) AS completed,
+    COALESCE(t.completed, 0) AS completed,
 
-        COUNT(
-          DISTINCT de.production_date
-        ) AS production_days
+    COALESCE(t.production_days, 0) AS production_days
 
-      FROM users u
+  FROM users u
 
-      INNER JOIN role r
-        ON r.role_id = u.role_id
+  INNER JOIN role r
+    ON r.role_id = u.role_id
 
-      LEFT JOIN daily_entry de
-        ON de.user_id = u.user_id
-        ${monthJoinCondition}
+  LEFT JOIN (
+    SELECT
+      de.user_id,
 
-      WHERE r.code = 'indexer'
-        AND u.status = 'active'
+      COALESCE(
+        SUM(de.docs_received),
+        0
+      ) AS received,
 
-      GROUP BY
-        u.user_id,
-        u.emp_code,
-        u.full_name
+      COALESCE(
+        SUM(de.docs_completed),
+        0
+      ) AS completed,
 
-      ORDER BY
-        completed DESC,
-        u.full_name ASC
+      COUNT(
+        DISTINCT de.production_date
+      ) AS production_days
 
-      LIMIT 5
-    `;
+    FROM daily_entry de
+
+    JOIN entry_status es
+      ON es.status_id = de.status_id
+
+    WHERE ${ELIGIBLE_STATUSES_SQL}
+      AND ${PERSONAL_PRODUCTION_SQL}
+
+      ${monthJoinCondition}
+
+    GROUP BY de.user_id
+
+  ) t ON t.user_id = u.user_id
+
+  WHERE u.status = 'active'
+    AND (
+      r.code = 'indexer'
+      OR (
+        r.code = 'lead'
+        AND t.production_days > 0
+      )
+    )
+
+  ORDER BY
+    completed DESC,
+    u.full_name ASC
+
+  LIMIT 5
+`;
 
     // Executes the Top Performers query with the optional month parameter.
     const [performers] = await db.query(
@@ -479,8 +530,8 @@ const getTopPerformers = async (req, res) => {
         const productivity =
           received > 0
             ? Math.round(
-                (completed / received) * 100
-              )
+              (completed / received) * 100
+            )
             : 0;
 
         // Returns the formatted Indexer information.
@@ -488,6 +539,7 @@ const getTopPerformers = async (req, res) => {
           id: performer.id,
           employee_id: performer.employee_id,
           name: performer.name,
+          role_name: performer.role_name,
           received,
           completed,
           productionDays,
@@ -497,8 +549,8 @@ const getTopPerformers = async (req, res) => {
           averageDailyProductivity:
             productionDays > 0
               ? Math.round(
-                  completed / productionDays
-                )
+                completed / productionDays
+              )
               : 0,
         };
       }
@@ -561,10 +613,16 @@ const getCompletedVsTarget = async (req, res) => {
         COALESCE(targets.target, 0) AS target
       FROM (
         SELECT DISTINCT
-          DATE_FORMAT(production_date, '%Y-%m') AS month_key
-        FROM daily_entry
+  DATE_FORMAT(de.production_date, '%Y-%m') AS month_key
 
-        UNION
+FROM daily_entry de
+
+JOIN entry_status es
+  ON es.status_id = de.status_id
+
+WHERE ${ELIGIBLE_STATUSES_SQL}
+
+UNION
 
         SELECT DISTINCT
           DATE_FORMAT(target_month, '%Y-%m') AS month_key
@@ -572,13 +630,26 @@ const getCompletedVsTarget = async (req, res) => {
       ) months
 
       LEFT JOIN (
-        SELECT
-          DATE_FORMAT(production_date, '%Y-%m') AS month_key,
-          SUM(docs_completed) AS completed
-        FROM daily_entry
-        GROUP BY DATE_FORMAT(production_date, '%Y-%m')
-      ) production
-        ON production.month_key = months.month_key
+  SELECT
+    DATE_FORMAT(
+      de.production_date,
+      '%Y-%m'
+    ) AS month_key,
+
+    ${COMPLETED_TOTAL_SQL} AS completed
+
+  FROM daily_entry de
+
+  JOIN entry_status es
+    ON es.status_id = de.status_id
+
+  WHERE ${ELIGIBLE_STATUSES_SQL}
+
+  GROUP BY
+    DATE_FORMAT(de.production_date, '%Y-%m')
+
+) production
+  ON production.month_key = months.month_key
 
       LEFT JOIN (
         SELECT
@@ -682,42 +753,44 @@ const getStatusDistribution = async (req, res) => {
       ? [month]
       : [];
 
-    // Calculates workflow distribution using daily-entry status values.
     const [rows] = await db.query(
       `
-      SELECT
-        COALESCE(
-          SUM(de.docs_received),
-          0
-        ) AS received,
+  SELECT
+    ${RECEIVED_TOTAL_SQL} AS received,
 
-        COALESCE(
-          SUM(
-            CASE
-              WHEN de.status_id IN (3, 4)
-              THEN de.docs_received
-              ELSE 0
-            END
-          ),
-          0
-        ) AS completed,
+    COALESCE(
+      SUM(
+        CASE
+          WHEN de.entry_type = 'personal'
+            AND es.code IN ('reviewed', 'locked')
+          THEN de.docs_completed
+          ELSE 0
+        END
+      ),
+      0
+    ) AS completed,
 
-        COALESCE(
-          SUM(
-            CASE
-              WHEN de.status_id = 2
-              THEN de.docs_received
-              ELSE 0
-            END
-          ),
-          0
-        ) AS inReview
+    COALESCE(
+      SUM(
+        CASE
+          WHEN ${PERSONAL_PRODUCTION_SQL}
+            AND es.code = 'submitted'
+          THEN de.docs_completed
+          ELSE 0
+        END
+      ),
+      0
+    ) AS inReview
 
-      FROM daily_entry de
+  FROM daily_entry de
 
-      WHERE 1 = 1
-      ${monthCondition}
-      `,
+  JOIN entry_status es
+    ON es.status_id = de.status_id
+
+  WHERE ${ELIGIBLE_STATUSES_SQL}
+
+  ${monthCondition}
+  `,
       queryParams
     );
 
@@ -742,12 +815,15 @@ const getStatusDistribution = async (req, res) => {
       0
     );
 
-    // Calculates the workflow completion percentage.
+    // Calculates the reviewed share of the displayed workflow.
+    const distributionTotal =
+      completed + pending + inReview;
+
     const completionRate =
-      received > 0
+      distributionTotal > 0
         ? Math.round(
-            (completed / received) * 100
-          )
+          (completed / distributionTotal) * 100
+        )
         : 0;
 
     // Returns the workflow Status Distribution to the frontend.

@@ -344,57 +344,44 @@ app.use("/api/daily-work-documents", dailyWorkDocumentRoutes);
 const runAutoLock = async () => {
   try {
     const [result] = await db.query(`
-      UPDATE daily_entry de
+  UPDATE daily_entry de
 
-      JOIN project p
-        ON p.project_id = de.project_id
+  JOIN project p
+    ON p.project_id = de.project_id
 
-      JOIN entry_status current_status
-        ON current_status.status_id = de.status_id
+  JOIN entry_status current_status
+    ON current_status.status_id = de.status_id
 
-      JOIN users entry_user
-        ON entry_user.user_id = de.user_id
+  SET
+    de.status_id = (
+      SELECT locked_status.status_id
+      FROM entry_status locked_status
+      WHERE locked_status.code = 'locked'
+      LIMIT 1
+    ),
+    de.locked_at = NOW()
 
-      JOIN role entry_role
-        ON entry_role.role_id = entry_user.role_id
+  WHERE de.production_date = CURDATE()
 
-      SET
-        de.status_id = (
-          SELECT locked_status.status_id
-          FROM entry_status locked_status
-          WHERE locked_status.code = 'locked'
-          LIMIT 1
-        ),
-        de.locked_at = NOW()
+    -- This scheduler handles team entries only.
+    AND de.entry_type = 'team'
 
-      WHERE de.production_date = CURDATE()
+    AND de.locked_at IS NULL
 
-        AND current_status.code IN (
-          'submitted',
-          'reviewed'
-        )
+    AND current_status.code IN (
+      'submitted',
+      'reviewed'
+    )
 
-        -- Indexer submissions must remain available for Team Lead review.
-        -- Preserve automatic locking behavior for other roles.
+    AND p.auto_lock_time IS NOT NULL
 
-        AND (
-          entry_role.code <> 'indexer'
-          OR (
-            current_status.code = 'reviewed'
-            AND de.reviewed_at IS NOT NULL
-            AND de.reviewed_by IS NOT NULL
-          )
-        )
-
-        AND p.auto_lock_time IS NOT NULL
-
-        AND CURTIME() >= ADDTIME(
-          p.auto_lock_time,
-          SEC_TO_TIME(
-            p.grace_minutes * 60
-          )
-        )
-    `);
+    AND CURTIME() >= ADDTIME(
+      p.auto_lock_time,
+      SEC_TO_TIME(
+        p.grace_minutes * 60
+      )
+    )
+`);
 
     if (result.affectedRows > 0) {
       writeLog(

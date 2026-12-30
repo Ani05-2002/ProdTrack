@@ -1,12 +1,13 @@
 const db = require("../../config/db");
+const AUTO_COUNTS_FROM = "2026-12-07";
 
 // Gets all team members reporting to the logged-in Team Lead
 const getMyTeam = async (req, res) => {
   try {
     const teamLeadId = req.user.id;
 
-const [members] = await db.query(
-  `
+    const [members] = await db.query(
+      `
   SELECT
     u.user_id AS id,
     u.user_id,
@@ -32,14 +33,31 @@ const [members] = await db.query(
     ) AS projects,
 
     COALESCE(
-      (
-        SELECT SUM(de.docs_completed)
-        FROM daily_entry de
-        WHERE de.user_id = u.user_id
-          AND de.production_date = CURDATE()
-      ),
-      0
-    ) AS today_completed,
+  (
+    SELECT SUM(de.docs_completed)
+
+    FROM daily_entry de
+
+    JOIN entry_status es
+      ON es.status_id = de.status_id
+
+    WHERE de.user_id = u.user_id
+      AND de.entry_type = 'personal'
+      AND de.production_date = CURDATE()
+
+      AND es.code IN (
+        'submitted',
+        'reviewed',
+        'locked'
+      )
+
+      AND (
+        de.production_date >= ?
+        OR es.code IN ('reviewed', 'locked')
+      )
+  ),
+  0
+) AS today_completed,
 
     CASE
       WHEN EXISTS (
@@ -101,9 +119,11 @@ END AS attendance_status
 
   ORDER BY u.full_name ASC
   `,
-  [teamLeadId]
-);
-
+      [
+        AUTO_COUNTS_FROM,
+        teamLeadId,
+      ]
+    );
     return res.status(200).json({
       success: true,
       count: members.length,

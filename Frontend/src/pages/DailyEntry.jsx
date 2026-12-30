@@ -200,19 +200,123 @@ function StatusChipIndexer({ status }) {
   );
 }
 
+
+function useShiftSubmission(productionDate) {
+
+  const [shiftCheck, setShiftCheck] = useState(null);
+
+  const shiftStatus =
+    shiftCheck?.productionDate === productionDate
+      ? shiftCheck
+      : null;
+
+  const canSubmitShift =
+    shiftStatus?.canSubmit === true;
+
+  useEffect(() => {
+
+    let active = true;
+    let timer;
+
+    setShiftCheck(null);
+
+    if (!productionDate) return;
+
+    const checkShift = async () => {
+
+      let delay = 15000;
+
+      try {
+
+        const data = await apiRequest(
+          `/daily-entries/shift-submission-status?date=${encodeURIComponent(productionDate)}`,
+          {
+            cache: "no-store",
+          }
+        );
+
+        if (!active) return;
+
+        if (
+          data.success !== true ||
+          data.productionDate !== productionDate ||
+          typeof data.canSubmit !== "boolean"
+        ) {
+          throw new Error(
+            "Invalid shift status response."
+          );
+        }
+
+        setShiftCheck(data);
+
+        if (!data.canSubmit && data.opensAt) {
+
+          const remaining =
+            Date.parse(data.opensAt) -
+            Date.parse(data.serverNow);
+
+          if (Number.isFinite(remaining)) {
+            delay = Math.max(
+              250,
+              Math.min(15000, remaining)
+            );
+          }
+        }
+
+      } catch (error) {
+
+        if (!active) return;
+
+        setShiftCheck({
+          productionDate,
+          canSubmit: false,
+          error: true,
+
+          message:
+            error.message ||
+            "Could not verify shift timing.",
+        });
+
+      } finally {
+
+        if (active) {
+          timer = setTimeout(checkShift, delay);
+        }
+      }
+    };
+
+    checkShift();
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+
+  }, [productionDate]);
+
+  return {
+    shiftStatus,
+    canSubmitShift,
+  };
+}
 // =========================================================
 // INDEXER DAILY ENTRY
 // =========================================================
 
 function IndexerDailyEntryIndexer({
   onNavigate,
+  roleKey,
 }) {
   const toast = useToast();
+
+  const isTeamLeadPersonal = roleKey === "teamLead";
   const [entries, setEntries] = useState([]);
   const [projects, setProjects] = useState([]);
   const [indexerCategories, setIndexerCategories] = useState([]);
   const [teamLeadCategories, setTeamLeadCategories] = useState([]);
   const [saving, setSaving] = useState(false);
+  const [reviewingId, setReviewingId] = useState(null);
+  const { confirm, ConfirmElement } = useConfirm();
   const [editingEntryId, setEditingEntryId] = useState(null);
   const [editingEntryStatus, setEditingEntryStatus] = useState(null);
   const entryFormRef = useRef(null);
@@ -247,110 +351,12 @@ function IndexerDailyEntryIndexer({
     editingEntryId
   );
 
+  // Check Indexer shift submission availability.
 
-  // ==========================================================
-  // SHIFT-WISE SUBMISSION AVAILABILITY
-  // ==========================================================
-
-  const [shiftCheck, setShiftCheck] = useState(null);
-
-  // Ensure the shift response belongs to the selected date.
-
-  const shiftStatus =
-    shiftCheck?.productionDate === formData.productionDate
-      ? shiftCheck
-      : null;
-
-  // Submission is allowed only when confirmed by the backend.
-
-  const canSubmitShift =
-    shiftStatus?.canSubmit === true;
-
-  // Automatically check shift submission availability.
-
-  useEffect(() => {
-    const productionDate = formData.productionDate;
-
-    let active = true;
-    let timer;
-
-    setShiftCheck(null);
-
-    if (!productionDate) return;
-
-    const checkShift = async () => {
-      let delay = 15000;
-
-      try {
-        const data = await apiRequest(
-          `/daily-entries/shift-submission-status?date=${encodeURIComponent(productionDate)}`,
-          {
-            cache: "no-store",
-          }
-        );
-
-        if (!active) return;
-
-        if (
-          data.success !== true ||
-          data.productionDate !== productionDate ||
-          typeof data.canSubmit !== "boolean"
-        ) {
-          throw new Error(
-            "Invalid shift status response."
-          );
-        }
-
-        setShiftCheck(data);
-
-        // Automatically check again when the shift
-        // submission opening time arrives.
-
-        if (!data.canSubmit && data.opensAt) {
-          const remaining =
-            Date.parse(data.opensAt) -
-            Date.parse(data.serverNow);
-
-          if (Number.isFinite(remaining)) {
-            delay = Math.max(
-              250,
-              Math.min(15000, remaining)
-            );
-          }
-        }
-
-      } catch (error) {
-        if (!active) return;
-
-        setShiftCheck({
-          productionDate,
-          canSubmit: false,
-          error: true,
-
-          message:
-            error.message ||
-            "Could not verify shift timing.",
-        });
-
-      } finally {
-        if (active) {
-          timer = setTimeout(checkShift, delay);
-        }
-      }
-    };
-
-    checkShift();
-
-    // Stop background checks when leaving the page
-    // or selecting another production date.
-
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-
-  }, [formData.productionDate]);
-
+  const {
+    shiftStatus,
+    canSubmitShift,
+  } = useShiftSubmission(formData.productionDate);
 
   useEffect(() => {
     const loadTeamLeadCategories = async () => {
@@ -379,7 +385,9 @@ function IndexerDailyEntryIndexer({
   useEffect(() => {
     const loadProjects = async () => {
       try {
-        const data = await apiRequest("/projects/my");
+        const data = await apiRequest(
+          "/projects/my?entryType=personal"
+        );
         setProjects(data.projects);
 
       } catch (error) {
@@ -392,7 +400,9 @@ function IndexerDailyEntryIndexer({
 
   const loadEntries = useCallback(async () => {
     try {
-      const data = await apiRequest("/daily-entries/my");
+      const data = await apiRequest(
+        "/daily-entries/my?entryType=personal"
+      );
 
       setEntries(
         data.entries.map((entry) => ({
@@ -553,6 +563,7 @@ function IndexerDailyEntryIndexer({
 
 
           body: JSON.stringify({
+            entryType: "personal",
             productionDate: formData.productionDate,
             projectId: Number(formData.projectId),
             teamLeadCategoryId: Number(formData.teamLeadCategoryId),
@@ -587,6 +598,53 @@ function IndexerDailyEntryIndexer({
     }
   };
 
+  const handleReviewOwnEntry = async (entry) => {
+    if (
+      !isTeamLeadPersonal ||
+      entry.status !== "SUBMITTED" ||
+      reviewingId !== null ||
+      saving ||
+      editingEntryId !== null
+    ) {
+      return;
+    }
+
+    setReviewingId(entry.id);
+
+    try {
+      const confirmed = await confirm({
+        title: "Mark as reviewed?",
+        message: "Do you want to mark your own personal entry as reviewed?",
+        confirmLabel: "Mark as reviewed",
+      });
+
+      if (!confirmed) return;
+
+      const data = await apiRequest(
+        `/daily-entries/${entry.id}/review`,
+        {
+          method: "PATCH",
+        }
+      );
+
+      if (!data.success) {
+        throw new Error(
+          data.message || "Failed to review entry"
+        );
+      }
+
+      toast.success("Entry marked as reviewed successfully.");
+
+      await loadEntries();
+
+    } catch (error) {
+      toast.error(
+        error.message || "Failed to review entry"
+      );
+    } finally {
+      setReviewingId(null);
+    }
+  };
 
   const handleRequestCorrection = (entry) => {
     setCorrectionEntry(entry);
@@ -669,7 +727,9 @@ function IndexerDailyEntryIndexer({
 
       setCorrectionOpen(false);
 
-      onNavigate?.("corrections");
+      onNavigate?.("corrections", {
+        correctionTab: "personal",
+      });
     } catch (error) {
       toast.error(error.message);
     } finally {
@@ -709,7 +769,7 @@ function IndexerDailyEntryIndexer({
               mb: 0.5,
             }}
           >
-            ProdTrack · Indexer
+            ProdTrack · {isTeamLeadPersonal ? "Team Leader" : "Indexer"}
           </Typography>
 
           <Typography
@@ -723,7 +783,7 @@ function IndexerDailyEntryIndexer({
               lineHeight: 1.5,
             }}
           >
-            Daily production entry
+            {isTeamLeadPersonal ? "My Daily Entry" : "Daily production entry"}
           </Typography>
 
           <Typography
@@ -1500,6 +1560,31 @@ function IndexerDailyEntryIndexer({
                     </Button>
                   )}
 
+                  {isTeamLeadPersonal &&
+                    entry.status === "SUBMITTED" && (
+                      <Button
+                        type="button"
+                        size="small"
+                        variant="outlined"
+                        color="success"
+                        onClick={() => handleReviewOwnEntry(entry)}
+                        disabled={
+                          reviewingId !== null ||
+                          saving ||
+                          editingEntryId !== null
+                        }
+                        sx={{
+                          ml: 1,
+                          textTransform: "none",
+                          fontWeight: 600,
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {reviewingId === entry.id
+                          ? "Reviewing..."
+                          : "Mark as Reviewed"}
+                      </Button>
+                    )}
                   {entry.status === "LOCKED" && (
                     <Button
                       // Keeps the existing correction request functionality unchanged.
@@ -1549,6 +1634,8 @@ function IndexerDailyEntryIndexer({
           <Button size="small" disabled={entriesPage >= Math.ceil(entries.length / DAILY_ROWS_PER_PAGE) - 1} onClick={() => setEntriesPage((p) => p + 1)} sx={{ minWidth: 28, height: 28, p: 0, fontSize: 16, color: "#64748b" }}>›</Button>
         </Box>
       )}
+
+      {ConfirmElement}
 
       {/* CORRECTION REQUEST DIALOG */}
       <Dialog
@@ -2112,9 +2199,10 @@ function TeamPendingEntries({ projectId, projectName, onReviewSuccess }) {
           type="button"
           variant="outlined"
           disabled={loading || reviewingId !== null}
-          onClick={() => {
+          onClick={async () => {
             setMessage("");
-            loadPendingEntries();
+            await loadPendingEntries();
+            await onReviewSuccess?.();
           }}
           sx={{ textTransform: "none" }}
         >
@@ -2293,7 +2381,10 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
   // ===================================================
 
   const [formData, setFormData] = useState({
-    productionDate: new Date().toISOString().slice(0, 10),
+
+    productionDate: new Date(
+      Date.now() + 330 * 60000
+    ).toISOString().slice(0, 10),
 
     projectId: "",
     reportingCategory: "",
@@ -2310,6 +2401,13 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
 
     notes: "",
   });
+
+  // Check Team Leader shift submission availability.
+
+  const {
+    shiftStatus,
+    canSubmitShift,
+  } = useShiftSubmission(formData.productionDate);
 
   // Determine whether automatic production counts are enabled.
 
@@ -2799,6 +2897,20 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
         ? "submitted"
         : status;
 
+    // Check Team Leader shift submission time.
+
+    if (
+      statusToSend === "submitted" &&
+      !canSubmitShift
+    ) {
+      toast.warning(
+        shiftStatus?.message ||
+        "Checking shift submission time. Please try again."
+      );
+
+      return;
+    }
+
     // NEW: Require all three manual counts on submission.
     // Empty values are allowed while saving a draft.
 
@@ -3084,7 +3196,13 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
             variant="contained"
             type="button"
             onClick={() => handleSaveEntry("draft")}
-            disabled={saving}
+            disabled={
+              saving ||
+              (
+                editingEntryStatus === "SUBMITTED" &&
+                !canSubmitShift
+              )
+            }
             sx={{
               bgcolor: "#3169e8",
               color: "#fff",
@@ -3125,7 +3243,9 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
               handleSaveEntry("submitted")
             }
             disabled={
-              saving || projects.length === 0
+              saving ||
+              projects.length === 0 ||
+              !canSubmitShift
             }
             sx={{
               bgcolor: "#3169e8",
@@ -3161,6 +3281,35 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
         </Box>
       </Box>
 
+
+      {/* Team Leader shift submission availability */}
+
+      <Alert
+        severity={
+          shiftStatus?.error
+            ? "error"
+            : canSubmitShift
+              ? "success"
+              : shiftStatus
+                ? "warning"
+                : "info"
+        }
+        sx={{
+          mb: 2,
+          borderRadius: "10px",
+        }}
+      >
+        {shiftStatus?.shiftName && (
+          <strong>
+            {shiftStatus.shiftName} —{" "}
+          </strong>
+        )}
+
+        {!formData.productionDate
+          ? "Select a production date."
+          : shiftStatus?.message ||
+          "Checking shift submission time..."}
+      </Alert>
       {/* =================================================
           STATUS STEPS
        ================================================= */}
@@ -3538,7 +3687,7 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
 
                 helperText={
                   useAutomaticCounts
-                    ? "Automatically calculated from submitted Indexer entries"
+                    ? "Automatically calculated from submitted personal entries"
                     : undefined
                 }
 
@@ -3710,7 +3859,7 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
 
                 helperText={
                   useAutomaticCounts
-                    ? "Automatically calculated from reviewed Indexers"
+                    ? "Automatically calculated from submitted personal entries"
                     : undefined
                 }
 
@@ -4322,6 +4471,10 @@ function TeamLeadDailyEntryTeamLead({ navigationData }) {
   );
 }
 
+
+export function MyDailyEntry(props) {
+  return <IndexerDailyEntryIndexer {...props} />;
+}
 // =========================================================
 // EXPORT DAILY ENTRY BASED ON USER ROLE
 // =========================================================

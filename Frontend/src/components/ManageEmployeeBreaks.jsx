@@ -48,6 +48,7 @@ function ExistingBulkBreaks({
     saveLock,
     confirm,
     toast,
+    onUseBreaks,
 }) {
 
     const [rows, setRows] = useState([]);
@@ -175,25 +176,20 @@ function ExistingBulkBreaks({
         groupedMap.values()
     );
 
-    // Running breaks cannot be selected for deletion.
+    // Break configurations can be selected for copying,
+    // even if a break is currently running.
 
-    const removableGroups = groups.filter(
-        group => group.running === 0
-    );
-
-    const selectedGroups = removableGroups.filter(
+    const selectedGroups = groups.filter(
         group => selected.includes(group.key)
     );
 
     const allSelected =
-        removableGroups.length > 0 &&
-        removableGroups.every(
+        groups.length > 0 &&
+        groups.every(
             group => selected.includes(group.key)
         );
 
-    // ==================================================
-    // SELECT / DESELECT BREAKS
-    // ==================================================
+    // Select or deselect a break.
 
     const toggleGroup = (key) => {
 
@@ -202,15 +198,78 @@ function ExistingBulkBreaks({
                 ? current.filter(item => item !== key)
                 : [...current, key]
         );
+
     };
+
+    // Select or deselect all break groups.
 
     const toggleAll = () => {
 
         setSelected(
             allSelected
                 ? []
-                : removableGroups.map(group => group.key)
+                : groups.map(group => group.key)
         );
+
+    };
+
+    // Reuse existing break configuration.
+
+    const handleUseSelected = () => {
+
+        if (
+            saving ||
+            loading ||
+            saveLock.current ||
+            selectedGroups.length === 0
+        ) return;
+
+        setError("");
+
+        if (selectedGroups.length > 20) {
+            setError("Select no more than 20 breaks.");
+            return;
+        }
+
+        const names = new Set();
+
+        const copiedBreaks = [];
+
+        for (const group of selectedGroups) {
+
+            const breakName =
+                String(group.breakName).trim();
+
+            const nameKey =
+                breakName.toLowerCase();
+
+            // Prevent duplicate names with different durations.
+
+            if (names.has(nameKey)) {
+
+                setError(
+                    "Select only one duration for each break name."
+                );
+
+                return;
+            }
+
+            names.add(nameKey);
+
+            copiedBreaks.push({
+                breakName,
+                durationMinutes: Number(
+                    group.durationMinutes
+                ),
+            });
+
+        }
+
+        // Open the configuration form
+        // with the copied break details.
+
+        onUseBreaks(copiedBreaks);
+
     };
 
     // ==================================================
@@ -258,7 +317,7 @@ function ExistingBulkBreaks({
                 title: "Delete break configurations?",
 
                 message:
-                    `Remove ${breakConfigIds.length} break configuration(s) from ${affectedUsers} Indexer(s)? Historical break records will be preserved.`,
+                    `Remove ${breakConfigIds.length} break configuration(s) from ${affectedUsers} employee(s)? Historical break records will be preserved.`,
 
                 confirmLabel: "Delete Breaks",
 
@@ -390,7 +449,7 @@ function ExistingBulkBreaks({
             ) : selectedCount === 0 ? (
 
                 <Alert severity="info">
-                    Select Indexers to view their existing breaks.
+                    Select employees to view their existing breaks.
                 </Alert>
 
             ) : groups.length === 0 ? (
@@ -457,7 +516,7 @@ function ExistingBulkBreaks({
 
                                             disabled={
                                                 saving ||
-                                                !removableGroups.length
+                                                !groups.length
                                             }
 
                                             onChange={toggleAll}
@@ -494,10 +553,7 @@ function ExistingBulkBreaks({
                                                     )
                                                 }
 
-                                                disabled={
-                                                    saving ||
-                                                    group.running > 0
-                                                }
+                                                disabled={saving}
 
                                                 onChange={() =>
                                                     toggleGroup(
@@ -614,6 +670,27 @@ function ExistingBulkBreaks({
 
                         )}
 
+
+                    {/* APPLY EXISTING BREAKS TO EMPLOYEES */}
+
+                    <Button
+                        fullWidth
+                        variant="contained"
+                        disabled={
+                            saving ||
+                            loading ||
+                            selectedGroups.length === 0
+                        }
+                        onClick={handleUseSelected}
+                        sx={{
+                            mt: 2,
+                            textTransform: "none",
+                            borderRadius: 2,
+                            fontWeight: 600,
+                        }}
+                    >
+                        Apply Selected Breaks
+                    </Button>
                     <Button
 
                         fullWidth
@@ -628,7 +705,8 @@ function ExistingBulkBreaks({
 
                         disabled={
                             saving ||
-                            selectedGroups.length === 0
+                            selectedGroups.length === 0 ||
+                            selectedGroups.some(group => group.running > 0)
                         }
 
                         onClick={() =>
@@ -716,7 +794,7 @@ export function BulkBreakConfiguration() {
                 ) {
                     throw new Error(
                         data.message ||
-                        "Unable to load Indexers."
+                        "Unable to load employees."
                     );
                 }
 
@@ -729,7 +807,7 @@ export function BulkBreakConfiguration() {
                 if (active) {
                     setError(
                         err.message ||
-                        "Unable to load Indexers."
+                        "Unable to load employees."
                     );
                 }
 
@@ -771,8 +849,7 @@ export function BulkBreakConfiguration() {
                 ])
         ).values()
     );
-
-    // Calculate selected Indexers.
+    //Calculate selected employees.
 
     const selectedIndexers = indexers.filter(
         (employee) => {
@@ -911,8 +988,8 @@ export function BulkBreakConfiguration() {
 
                 message:
                     mode === "replace"
-                        ? `Replace existing break configurations for ${selectedIndexers.length} selected Indexer(s)?`
-                        : `Add missing breaks for ${selectedIndexers.length} selected Indexer(s)? Existing active breaks will be preserved.`,
+                        ? `Replace existing break configurations for ${selectedIndexers.length} selected employee(s)?`
+                        : `Add missing breaks for ${selectedIndexers.length} selected employee(s)? Existing active breaks will be preserved.`,
 
                 confirmLabel: "Apply Configuration",
 
@@ -956,7 +1033,7 @@ export function BulkBreakConfiguration() {
             }
 
             toast.success(
-                `${data.configured} Indexer(s) configured. ${data.skipped} skipped.`
+                `${data.configured} Employee(s) configured. ${data.skipped} skipped.`
             );
 
             setOpen(false);
@@ -1120,7 +1197,9 @@ export function BulkBreakConfiguration() {
                                 fontWeight={600}
                                 sx={{ mb: 1 }}
                             >
-                                Apply Configuration To
+                                {activeTab === "existing"
+                                    ? "View Existing Breaks For"
+                                    : "Apply Configuration To"}
                             </Typography>
 
                             <TextField
@@ -1145,15 +1224,15 @@ export function BulkBreakConfiguration() {
                             >
 
                                 <MenuItem value="all">
-                                    All Active Indexers
+                                    All Active Indexers &amp; Team Leaders
                                 </MenuItem>
 
                                 <MenuItem value="shift">
-                                    Shift-wise Indexers
+                                    Shift-wise Employees
                                 </MenuItem>
 
                                 <MenuItem value="selected">
-                                    Selected Indexers
+                                    Selected Employees
                                 </MenuItem>
 
                             </TextField>
@@ -1215,7 +1294,7 @@ export function BulkBreakConfiguration() {
 
                                     size="small"
 
-                                    label="Select Indexers"
+                                    label="Select Employees"
 
                                     value={userIds}
 
@@ -1238,7 +1317,7 @@ export function BulkBreakConfiguration() {
                                         multiple: true,
 
                                         renderValue: (selected) =>
-                                            `${selected.length} Indexer(s) selected`,
+                                            `${selected.length} Employee(s) selected`,
                                     }}
 
                                     sx={{ mt: 2 }}
@@ -1279,7 +1358,7 @@ export function BulkBreakConfiguration() {
                                 sx={{ mt: 2, mb: 2 }}
                             >
                                 {selectedIndexers.length}
-                                {" Indexer(s) selected."}
+                                {" Employee(s) selected."}
                             </Alert>
 
                             {activeTab === "existing" ? (
@@ -1318,6 +1397,18 @@ export function BulkBreakConfiguration() {
                                     confirm={confirm}
 
                                     toast={toast}
+
+                                    onUseBreaks={(copiedBreaks) => {
+                                        if (saveLock.current) return;
+
+                                        setBreaks(copiedBreaks);
+                                        setMode("missing");
+                                        setScope("selected");
+                                        setShiftId("");
+                                        setUserIds([]);
+                                        setError("");
+                                        setActiveTab("configure");
+                                    }}
                                 />
 
                             ) : (
@@ -1372,7 +1463,7 @@ export function BulkBreakConfiguration() {
                                         >
                                             Existing active break
                                             configurations for the
-                                            selected Indexers will
+                                            selected employees will
                                             be replaced.
                                         </Alert>
                                     )}
@@ -1527,7 +1618,7 @@ export default function ManageEmployeeBreaks() {
                 ) {
                     throw new Error(
                         data.message ||
-                        "Unable to load Indexers."
+                        "Unable to load employees."
                     );
                 }
 
@@ -1855,7 +1946,7 @@ export default function ManageEmployeeBreaks() {
                         fontWeight={600}
                         sx={{ mb: 1 }}
                     >
-                        Select Indexer
+                        Select Employee
                     </Typography>
 
                     <TextField
@@ -1910,7 +2001,7 @@ export default function ManageEmployeeBreaks() {
                     >
 
                         <MenuItem value="">
-                            Select Indexer...
+                            Select Employee...
                         </MenuItem>
 
                         {indexers.map((employee) => (
@@ -1947,7 +2038,7 @@ export default function ManageEmployeeBreaks() {
                                 severity="info"
                                 sx={{ mt: 2 }}
                             >
-                                No assigned Indexers available.
+                                No eligible employees available.
                             </Alert>
                         )}
 

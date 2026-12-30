@@ -200,8 +200,8 @@ export default function Sidebar({
       );
 
 
-      // HR Attendance badge - pending leave requests
-      if (roleKey === "hr") {
+      // Attendance badge - pending leave requests.
+      if (["hr", "coreTeam", "administrator"].includes(roleKey)) {
         requests.push(
           apiRequest("/hr/leave-requests")
             .then((data) => {
@@ -335,7 +335,10 @@ export default function Sidebar({
   // Injects live badge data into the existing menu items without changing any sidebar UI/styling.
   const menuItems = baseMenuItems.map((item) => {
 
-    if (roleKey === "hr" && item.page === "attendance") {
+    if (
+      ["hr", "coreTeam", "administrator"].includes(roleKey) &&
+      item.page === "attendance"
+    ) {
       return {
         ...item,
         badge:

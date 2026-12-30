@@ -708,9 +708,11 @@ export default function Header({
             />
           </IconButton>
 
-          {/* INDEXER WORK TIMER */}
+          {/* INDEXER AND TEAM LEADER WORK TIMER */}
 
-          {isIndexer && <IndexerWorkTimer key={userName} />}
+          {(isIndexer || isTeamLead) && (
+            <IndexerWorkTimer key={userName} />
+          )}
 
           {/* NOTIFICATIONS */}
 

@@ -2,7 +2,7 @@ import IndexerDashboard from "../pages/Indexer/Dashboard.jsx";
 import TeamLeadDashboard from "../pages/TeamLead/Dashboard.jsx";
 import CoreTeamDashboard from "../pages/CoreTeam/Dashboard.jsx";
 import AdministratorDashboard from "../pages/Administrator/Dashboard.jsx";
-import DailyEntry from "../pages/DailyEntry.jsx";
+import DailyEntry, { MyDailyEntry } from "../pages/DailyEntry.jsx";
 import DailyWorkStatement from "../pages/DailyWorkStatement.jsx";
 import Projects from "../pages/Projects.jsx";
 import IndexingGuide from "../pages/IndexingGuide.jsx";
@@ -21,8 +21,9 @@ import Settings from "../pages/Settings.jsx";
 import MyProfile from "../pages/MyProfile.jsx";
 import Reports from "../pages/Reports.jsx";
 import Notifications from "../pages/Notifications.jsx";
-// Import the separate HR Dashboard.
-import HRDashboard from "../pages/HR/Dashboard.jsx";
+import HRDashboard, {
+  ManagementAttendance,
+} from "../pages/HR/Dashboard.jsx";
 // Import HR Attendance page for leave approval and rejection.
 import HRAttendance from "../pages/HR/Attendance.jsx";
 import HROurTeam from "../pages/HR/OurTeam.jsx";
@@ -51,6 +52,7 @@ const rolePages = {
 
   teamLead: {
     "daily-entry": DailyEntry,
+    "my-daily-entry": MyDailyEntry,
 
     // Personal Daily Work Statement.
     "daily-work-statement": DailyWorkStatement,
@@ -63,6 +65,7 @@ const rolePages = {
   },
 
   coreTeam: {
+    attendance: ManagementAttendance,
     // Personal worksheet for all management roles.
     "daily-work-statement": DailyWorkStatement,
 
@@ -76,6 +79,7 @@ const rolePages = {
   },
 
   administrator: {
+    attendance: ManagementAttendance,
     // Admin's personal worksheet.
     // Save Draft and Export Excel.
     "daily-work-statement": DailyWorkStatement,

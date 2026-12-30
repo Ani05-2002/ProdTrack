@@ -45,7 +45,7 @@ const tableCellStyle = {
 };
 
 // HR Attendance component.
-export default function Attendance() {
+export default function Attendance({ onDecision } = {}) {
     // Store pending leave requests.
     const [requests, setRequests] = useState([]);
 
@@ -248,8 +248,14 @@ export default function Attendance() {
                 current.filter((request) => request.id !== requestId)
             );
 
+            // Refresh attendance dashboard statistics.
+            onDecision?.();
+
             // Refresh pending requests and approval/rejection history.
-            await Promise.all([loadRequests(), loadReviewedRequests()]);
+            await Promise.all([
+                loadRequests(),
+                loadReviewedRequests(),
+            ]);
 
             // Refresh the HR Attendance sidebar badge
             window.dispatchEvent(
@@ -473,7 +479,12 @@ export default function Attendance() {
 
                     {/* Leave requests table. */}
                     <TableContainer>
-                        <Table size="small" sx={{ minWidth: 950 }}>
+                        <Table
+                            size="small"
+                            sx={{
+                                minWidth: activeTab === 0 ? 950 : 1120,
+                            }}
+                        >
                             {/* Table headings. */}
                             <TableHead>
                                 <TableRow sx={{ bgcolor: "#f8fafc" }}>
@@ -486,6 +497,9 @@ export default function Attendance() {
                                         "To",
                                         "Reason",
                                         "Actions / Status",
+                                        ...(activeTab === 0
+                                            ? []
+                                            : [activeTab === 1 ? "Approved by" : "Rejected by"]),
                                     ].map((heading) => (
                                         <TableCell
                                             key={heading}
@@ -507,7 +521,7 @@ export default function Attendance() {
                                 {/* Show loading state. */}
                                 {isLoading ? (
                                     <TableRow>
-                                        <TableCell colSpan={8}>
+                                        <TableCell colSpan={activeTab === 0 ? 8 : 9}>
                                             Loading leave requests...
                                         </TableCell>
                                     </TableRow>
@@ -515,7 +529,7 @@ export default function Attendance() {
                                     // Show loading errors inside the table.
                                     <TableRow>
                                         <TableCell
-                                            colSpan={8}
+                                            colSpan={activeTab === 0 ? 8 : 9}
                                             sx={{ color: "error.main" }}
                                         >
                                             Unable to load leave requests.
@@ -524,7 +538,7 @@ export default function Attendance() {
                                 ) : visibleRequests.length === 0 ? (
                                     // Show empty message based on selected tab.
                                     <TableRow>
-                                        <TableCell colSpan={8}>
+                                        <TableCell colSpan={activeTab === 0 ? 8 : 9}>
                                             {activeTab === 0
                                                 ? "No pending leave requests."
                                                 : activeTab === 1
@@ -648,6 +662,34 @@ export default function Attendance() {
                                                     />
                                                 )}
                                             </TableCell>
+
+                                            {/* Display the reviewer name and role. */}
+                                            {activeTab !== 0 && (
+                                                <TableCell sx={tableCellStyle}>
+                                                    <Typography
+                                                        sx={{
+                                                            fontSize: 13,
+                                                            fontWeight: 600,
+                                                            color: "#1A2434",
+                                                        }}
+                                                    >
+                                                        {request.reviewer_name ||
+                                                            "Not recorded"}
+                                                    </Typography>
+
+                                                    <Typography
+                                                        sx={{
+                                                            fontSize: 12,
+                                                            color: "#64748b",
+                                                            mt: 0.3,
+                                                        }}
+                                                    >
+                                                        {request.reviewer_role ||
+                                                            "—"}
+                                                    </Typography>
+                                                </TableCell>
+                                            )}
+
                                         </TableRow>
                                     ))
                                 )}

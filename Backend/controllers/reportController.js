@@ -1,5 +1,142 @@
 const db = require("../config/db");
 
+const {
+  INDEXER_ROLE_SQL,
+  TEAM_LEAD_ROLE_SQL,
+} = require("../utils/roleSql");
+
+const AUTO_COUNTS_FROM = "2026-12-07";
+
+const REPORT_STATUS_SQL =
+  "es.code IN ('submitted', 'reviewed', 'locked')";
+
+const REPORT_PERSONAL_SQL = `
+  de.entry_type = 'personal'
+  AND (
+    de.production_date >= '${AUTO_COUNTS_FROM}'
+    OR es.code IN ('reviewed', 'locked')
+  )
+`;
+
+const REPORT_RECEIVED_SQL = `
+  COALESCE(SUM(CASE
+    WHEN de.entry_type = 'team'
+    THEN de.docs_received
+    ELSE 0
+  END), 0)
+`;
+
+const REPORT_COMPLETED_SQL = `
+  COALESCE(SUM(CASE
+    WHEN ${REPORT_PERSONAL_SQL}
+    THEN de.docs_completed
+    ELSE 0
+  END), 0)
+`;
+
+// Shared role, date, project and employee filters.
+const getProductionReportFilters = (req) => {
+  const userId = req.user.id;
+  const role = req.user.role;
+
+  const period = ["day", "week", "month"].includes(
+    req.query.period
+  )
+    ? req.query.period
+    : "week";
+
+  const projectId =
+    req.query.projectId &&
+      req.query.projectId !== "all"
+      ? Number(req.query.projectId)
+      : null;
+
+  const employeeId =
+    req.query.employeeId &&
+      req.query.employeeId !== "all"
+      ? Number(req.query.employeeId)
+      : null;
+
+  if (
+    projectId !== null &&
+    (!Number.isInteger(projectId) || projectId <= 0)
+  ) {
+    return {
+      status: 400,
+      message: "Invalid project ID",
+    };
+  }
+
+  if (
+    employeeId !== null &&
+    (!Number.isInteger(employeeId) || employeeId <= 0)
+  ) {
+    return {
+      status: 400,
+      message: "Invalid employee ID",
+    };
+  }
+
+  const conditions = [
+    getProductionDateCondition(period),
+    REPORT_STATUS_SQL,
+    "de.entry_type IN ('personal', 'team')",
+  ];
+
+  const queryValues = [];
+
+  // Indexer: own personal production only.
+  if (role === "indexer") {
+    conditions.push(
+      "de.user_id = ?",
+      "de.entry_type = 'personal'"
+    );
+
+    queryValues.push(userId);
+  }
+
+  // Team Leader: own entries and team members' personal entries.
+  else if (role === "teamLead") {
+    conditions.push(`
+      (
+        de.user_id = ?
+        OR (
+          de.entry_type = 'personal'
+          AND u.team_lead_id = ?
+        )
+      )
+    `);
+
+    queryValues.push(userId, userId);
+  }
+
+  // Admin and Managers retain organisation-wide production access.
+  else if (
+    role !== "coreTeam" &&
+    role !== "administrator"
+  ) {
+    return {
+      status: 403,
+      message: "You are not allowed to access this report",
+    };
+  }
+
+  if (projectId !== null) {
+    conditions.push("de.project_id = ?");
+    queryValues.push(projectId);
+  }
+
+  if (employeeId !== null) {
+    conditions.push("de.user_id = ?");
+    queryValues.push(employeeId);
+  }
+
+  return {
+    whereSql: conditions.join(" AND "),
+    queryValues,
+  };
+};
+
 const calculateProductivity = ({
   baseMetric,
   received,
@@ -42,231 +179,36 @@ const calculateProductivity = ({
 // ======================================================
 // REPORT SUMMARY
 // ======================================================
-
-const getMyReportSummary = async (
-  req,
-  res
-) => {
+const getMyReportSummary = async (req, res) => {
   try {
-    const userId = req.user.id;
-    const role = req.user.role;
+    const filters = getProductionReportFilters(req);
 
-    // Accept daily, weekly, and monthly report periods.
-    const period = ["day", "week", "month"].includes(req.query.period)
-      ? req.query.period
-      : "week";
-    const rawProjectId =
-      req.query.projectId;
-
-    const rawEmployeeId =
-      req.query.employeeId;
-
-    const projectId =
-      rawProjectId &&
-        rawProjectId !== "all"
-        ? Number(rawProjectId)
-        : null;
-
-    const employeeId =
-      rawEmployeeId &&
-        rawEmployeeId !== "all"
-        ? Number(rawEmployeeId)
-        : null;
-
-    if (
-      projectId !== null &&
-      (!Number.isInteger(projectId) ||
-        projectId <= 0)
-    ) {
-      return res.status(400).json({
+    if (filters.status) {
+      return res.status(filters.status).json({
         success: false,
-        message: "Invalid project ID",
+        message: filters.message,
       });
     }
 
-    if (
-      employeeId !== null &&
-      (!Number.isInteger(employeeId) ||
-        employeeId <= 0)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid employee ID",
-      });
-    }
+    const [rows] = await db.query(
+      `
+      SELECT
+        ${REPORT_RECEIVED_SQL} AS totalReceived,
 
-    const dateCondition =
-      getProductionDateCondition(period);
+        ${REPORT_COMPLETED_SQL} AS totalCompleted
 
-    let rows;
+      FROM daily_entry de
 
-    // =========================
-    // INDEXER
-    // =========================
+      JOIN users u
+        ON u.user_id = de.user_id
 
-    if (role === "indexer") {
-      const conditions = [
-        "de.user_id = ?",
-        dateCondition,
-      ];
+      JOIN entry_status es
+        ON es.status_id = de.status_id
 
-      const queryValues = [userId];
-
-      if (projectId !== null) {
-        conditions.push(
-          "de.project_id = ?"
-        );
-
-        queryValues.push(projectId);
-      }
-
-      [rows] = await db.query(
-        `
-        SELECT
-          COALESCE(
-            SUM(de.docs_received),
-            0
-          ) AS totalReceived,
-
-          COALESCE(
-            SUM(de.docs_completed),
-            0
-          ) AS totalCompleted
-
-        FROM daily_entry de
-
-        WHERE ${conditions.join(
-          " AND "
-        )}
-        `,
-        queryValues
-      );
-    }
-
-    // =========================
-    // TEAM LEAD
-    // =========================
-
-    else if (role === "teamLead") {
-      const conditions = [
-        "u.team_lead_id = ?",
-        "u.status = 'active'",
-        dateCondition,
-      ];
-
-      const queryValues = [userId];
-
-      if (projectId !== null) {
-        conditions.push(
-          "de.project_id = ?"
-        );
-
-        queryValues.push(projectId);
-      }
-
-      if (employeeId !== null) {
-        conditions.push(
-          "u.user_id = ?"
-        );
-
-        queryValues.push(employeeId);
-      }
-
-      [rows] = await db.query(
-        `
-        SELECT
-          COALESCE(
-            SUM(de.docs_received),
-            0
-          ) AS totalReceived,
-
-          COALESCE(
-            SUM(de.docs_completed),
-            0
-          ) AS totalCompleted
-
-        FROM users u
-
-        JOIN daily_entry de
-          ON de.user_id = u.user_id
-
-        WHERE ${conditions.join(
-          " AND "
-        )}
-        `,
-        queryValues
-      );
-    }
-
-    // =========================
-    // CORE TEAM / ADMINISTRATOR
-    // =========================
-
-    else if (
-      role === "coreTeam" ||
-      role === "administrator"
-    ) {
-      // Include Team Lead received counts and Indexer completed counts.
-      const conditions = [
-        "u.status = 'active'",
-        "r.code IN ('indexer', 'lead')",
-        dateCondition,
-      ];
-
-      const queryValues = [];
-
-      if (projectId !== null) {
-        conditions.push(
-          "de.project_id = ?"
-        );
-
-        queryValues.push(projectId);
-      }
-
-      if (employeeId !== null) {
-        conditions.push(
-          "u.user_id = ?"
-        );
-
-        queryValues.push(employeeId);
-      }
-
-      [rows] = await db.query(
-        `
-        SELECT
-          COALESCE(
-            SUM(de.docs_received),
-            0
-          ) AS totalReceived,
-
-          COALESCE(
-            SUM(de.docs_completed),
-            0
-          ) AS totalCompleted
-
-        FROM users u
-
-        JOIN role r
-          ON r.role_id = u.role_id
-
-        JOIN daily_entry de
-          ON de.user_id = u.user_id
-
-        WHERE ${conditions.join(
-          " AND "
-        )}
-        `,
-        queryValues
-      );
-    }
-
-    else {
-      return res.status(403).json({
-        success: false,
-        message:
-          "You are not allowed to access this report",
-      });
-    }
+      WHERE ${filters.whereSql}
+      `,
+      filters.queryValues
+    );
 
     const totalReceived = Number(
       rows[0]?.totalReceived || 0
@@ -284,15 +226,13 @@ const getMyReportSummary = async (
     const completionRate =
       totalReceived > 0
         ? Math.round(
-          (
-            totalCompleted /
-            totalReceived
-          ) * 100
+          (totalCompleted / totalReceived) * 100
         )
         : 0;
 
     return res.status(200).json({
       success: true,
+
       summary: {
         totalReceived,
         totalCompleted,
@@ -300,6 +240,7 @@ const getMyReportSummary = async (
         completionRate,
       },
     });
+
   } catch (error) {
     console.error(
       "Report Summary Error:",
@@ -308,8 +249,7 @@ const getMyReportSummary = async (
 
     return res.status(500).json({
       success: false,
-      message:
-        "Failed to load report summary",
+      message: "Failed to load report summary",
       error: error.message,
     });
   }
@@ -318,286 +258,59 @@ const getMyReportSummary = async (
 // ======================================================
 // DAILY PRODUCTION REPORT
 // ======================================================
-
-const getMyDailyProduction = async (
-  req,
-  res
-) => {
+const getMyDailyProduction = async (req, res) => {
   try {
-    const userId = req.user.id;
-    const role = req.user.role;
+    const filters = getProductionReportFilters(req);
 
-    // Accept daily, weekly, and monthly report periods.
-    const period = ["day", "week", "month"].includes(req.query.period)
-      ? req.query.period
-      : "week";
-
-    const rawProjectId =
-      req.query.projectId;
-
-    const rawEmployeeId =
-      req.query.employeeId;
-
-    const projectId =
-      rawProjectId &&
-        rawProjectId !== "all"
-        ? Number(rawProjectId)
-        : null;
-
-    const employeeId =
-      rawEmployeeId &&
-        rawEmployeeId !== "all"
-        ? Number(rawEmployeeId)
-        : null;
-
-    if (
-      projectId !== null &&
-      (!Number.isInteger(projectId) ||
-        projectId <= 0)
-    ) {
-      return res.status(400).json({
+    if (filters.status) {
+      return res.status(filters.status).json({
         success: false,
-        message: "Invalid project ID",
+        message: filters.message,
       });
     }
 
-    if (
-      employeeId !== null &&
-      (!Number.isInteger(employeeId) ||
-        employeeId <= 0)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid employee ID",
-      });
-    }
-
-    const dateCondition =
-      getProductionDateCondition(period);
-
-    let production;
-
-    // =========================
-    // INDEXER
-    // =========================
-
-    if (role === "indexer") {
-      const conditions = [
-        "de.user_id = ?",
-        dateCondition,
-      ];
-
-      const queryValues = [userId];
-
-      if (projectId !== null) {
-        conditions.push(
-          "de.project_id = ?"
-        );
-
-        queryValues.push(projectId);
-      }
-
-      [production] = await db.query(
-        `
-        SELECT
-          DATE_FORMAT(
-            de.production_date,
-            '%Y-%m-%d'
-          ) AS production_date,
-
-          DAYNAME(
-            de.production_date
-          ) AS day_name,
-
-          COALESCE(
-            SUM(de.docs_received),
-            0
-          ) AS received,
-
-          COALESCE(
-            SUM(de.docs_completed),
-            0
-          ) AS completed
-
-        FROM daily_entry de
-
-        WHERE ${conditions.join(
-          " AND "
-        )}
-
-        GROUP BY
+    const [production] = await db.query(
+      `
+      SELECT
+        DATE_FORMAT(
           de.production_date,
-          DAYNAME(de.production_date)
+          '%Y-%m-%d'
+        ) AS production_date,
 
-        ORDER BY
-          de.production_date ASC
-        `,
-        queryValues
-      );
-    }
+        DAYNAME(
+          de.production_date
+        ) AS day_name,
 
-    // =========================
-    // TEAM LEAD
-    // =========================
+        ${REPORT_RECEIVED_SQL} AS received,
 
-    else if (role === "teamLead") {
-      const conditions = [
-        "u.team_lead_id = ?",
-        "u.status = 'active'",
-        dateCondition,
-      ];
+        ${REPORT_COMPLETED_SQL} AS completed
 
-      const queryValues = [userId];
+      FROM daily_entry de
 
-      if (projectId !== null) {
-        conditions.push(
-          "de.project_id = ?"
-        );
+      JOIN users u
+        ON u.user_id = de.user_id
 
-        queryValues.push(projectId);
-      }
+      JOIN entry_status es
+        ON es.status_id = de.status_id
 
-      if (employeeId !== null) {
-        conditions.push(
-          "u.user_id = ?"
-        );
+      WHERE ${filters.whereSql}
 
-        queryValues.push(employeeId);
-      }
+      GROUP BY
+        de.production_date,
+        DAYNAME(de.production_date)
 
-      [production] = await db.query(
-        `
-        SELECT
-          DATE_FORMAT(
-            de.production_date,
-            '%Y-%m-%d'
-          ) AS production_date,
-
-          DAYNAME(
-            de.production_date
-          ) AS day_name,
-
-          COALESCE(
-            SUM(de.docs_received),
-            0
-          ) AS received,
-
-          COALESCE(
-            SUM(de.docs_completed),
-            0
-          ) AS completed
-
-        FROM users u
-
-        JOIN daily_entry de
-          ON de.user_id = u.user_id
-
-        WHERE ${conditions.join(
-          " AND "
-        )}
-
-        GROUP BY
-          de.production_date,
-          DAYNAME(de.production_date)
-
-        ORDER BY
-          de.production_date ASC
-        `,
-        queryValues
-      );
-    }
-
-    // =========================
-    // CORE TEAM / ADMINISTRATOR
-    // =========================
-
-    else if (
-      role === "coreTeam" ||
-      role === "administrator"
-    ) {
-      // Include both roles in daily production totals.
-      const conditions = [
-        "u.status = 'active'",
-        "r.code IN ('indexer', 'lead')",
-        dateCondition,
-      ];
-
-      const queryValues = [];
-
-      if (projectId !== null) {
-        conditions.push(
-          "de.project_id = ?"
-        );
-
-        queryValues.push(projectId);
-      }
-
-      if (employeeId !== null) {
-        conditions.push(
-          "u.user_id = ?"
-        );
-
-        queryValues.push(employeeId);
-      }
-
-      [production] = await db.query(
-        `
-        SELECT
-          DATE_FORMAT(
-            de.production_date,
-            '%Y-%m-%d'
-          ) AS production_date,
-
-          DAYNAME(
-            de.production_date
-          ) AS day_name,
-
-          COALESCE(
-            SUM(de.docs_received),
-            0
-          ) AS received,
-
-          COALESCE(
-            SUM(de.docs_completed),
-            0
-          ) AS completed
-
-        FROM users u
-
-        JOIN role r
-          ON r.role_id = u.role_id
-
-        JOIN daily_entry de
-          ON de.user_id = u.user_id
-
-        WHERE ${conditions.join(
-          " AND "
-        )}
-
-        GROUP BY
-          de.production_date,
-          DAYNAME(de.production_date)
-
-        ORDER BY
-          de.production_date ASC
-        `,
-        queryValues
-      );
-    }
-
-    else {
-      return res.status(403).json({
-        success: false,
-        message:
-          "You are not allowed to access this report",
-      });
-    }
+      ORDER BY
+        de.production_date ASC
+      `,
+      filters.queryValues
+    );
 
     return res.status(200).json({
       success: true,
       count: production.length,
       production,
     });
+
   } catch (error) {
     console.error(
       "Daily Production Report Error:",
@@ -606,8 +319,7 @@ const getMyDailyProduction = async (
 
     return res.status(500).json({
       success: false,
-      message:
-        "Failed to load daily production report",
+      message: "Failed to load daily production report",
       error: error.message,
     });
   }
@@ -737,11 +449,23 @@ const getEmployeeProduction = async (
 
     else if (role === "teamLead") {
       userCondition = `
+    (
+      u.user_id = ?
+
+      OR (
         u.team_lead_id = ?
         AND u.status = 'active'
-      `;
+
+        AND (
+          ${INDEXER_ROLE_SQL}
+          OR ${TEAM_LEAD_ROLE_SQL}
+        )
+      )
+    )
+  `;
 
       userConditionValues = [
+        userId,
         userId,
       ];
     }
@@ -751,19 +475,16 @@ const getEmployeeProduction = async (
       role === "administrator"
     ) {
       userCondition = `
-        u.status = 'active'
+    u.status = 'active'
 
-        AND u.role_id = (
-          SELECT role_id
-          FROM role
-          WHERE code = 'indexer'
-          LIMIT 1
-        )
-      `;
+    AND (
+      ${INDEXER_ROLE_SQL}
+      OR ${TEAM_LEAD_ROLE_SQL}
+    )
+  `;
 
       userConditionValues = [];
     }
-
     else {
       return res.status(403).json({
         success: false,
@@ -835,6 +556,8 @@ const getEmployeeProduction = async (
           u.user_id AS id,
           u.emp_code,
           u.full_name AS employee_name,
+          r.code AS employee_role,
+          r.name AS role_name,
 
           COALESCE(
             projects.project_codes,
@@ -862,18 +585,22 @@ const getEmployeeProduction = async (
           ) AS availableHours,
 
           GREATEST(
-            COALESCE(
-              production.received,
-              0
-            ) -
-            COALESCE(
-              production.completed,
-              0
-            ),
-            0
-          ) AS pending
+                CAST(
+                  COALESCE(production.received, 0)
+                  AS SIGNED
+                )
+                -
+                CAST(
+                  COALESCE(production.completed, 0)
+                  AS SIGNED
+                ),
+                0
+              ) AS pending
 
         FROM users u
+
+        INNER JOIN role r
+          ON r.role_id = u.role_id
 
         LEFT JOIN (
           SELECT
@@ -899,30 +626,39 @@ const getEmployeeProduction = async (
             u.user_id
 
         LEFT JOIN (
-          SELECT
-            de.user_id,
+  SELECT
+    de.user_id,
 
-            SUM(
-              de.docs_received
-            ) AS received,
+    SUM(
+      de.docs_received
+    ) AS received,
 
-            SUM(
-              de.docs_completed
-            ) AS completed,
+    SUM(
+      de.docs_completed
+    ) AS completed,
 
-            SUM(
-              de.batches_processed
-            ) AS batchesProcessed
+    SUM(
+      de.batches_processed
+    ) AS batchesProcessed
 
-          FROM daily_entry de
+  FROM daily_entry de
 
-          WHERE ${dateCondition}
-            ${productionProjectCondition}
+  JOIN entry_status es
+    ON es.status_id = de.status_id
 
-          GROUP BY de.user_id
-        ) production
-          ON production.user_id =
-            u.user_id
+  WHERE ${dateCondition}
+
+    AND ${REPORT_STATUS_SQL}
+
+    AND ${REPORT_PERSONAL_SQL}
+
+    ${productionProjectCondition}
+
+  GROUP BY de.user_id
+
+) production
+  ON production.user_id =
+    u.user_id
 
         LEFT JOIN (
           SELECT
@@ -1040,11 +776,8 @@ const getEmployeeProduction = async (
         );
       });
     }
-    const productivityUnit =
-      baseMetric ===
-        "batches_processed"
-        ? "batches/hour"
-        : "%";
+    // The existing report calculates document-target achievement.
+    const productivityUnit = "%";
 
     // Calculate employee productivity against assigned project targets.
     const employeesWithProductivity = employees.map((employee) => {
@@ -1078,7 +811,7 @@ const getEmployeeProduction = async (
         target,
         targetRemaining,
         productivity,
-        productivityUnit: "%",
+        productivityUnit,
       };
     });
 
@@ -1120,95 +853,15 @@ const getEmployeeProduction = async (
 // ======================================================
 // PROJECT-WISE PRODUCTION REPORT
 // ======================================================
-
 const getProjectProduction = async (req, res) => {
   try {
-    const userId = req.user.id;
-    const role = req.user.role;
+    const filters = getProductionReportFilters(req);
 
-    // Accept daily, weekly, and monthly report periods.
-    const period = ["day", "week", "month"].includes(req.query.period)
-      ? req.query.period
-      : "week";
-
-    const projectId =
-      req.query.projectId &&
-        req.query.projectId !== "all"
-        ? Number(req.query.projectId)
-        : null;
-
-    const employeeId =
-      req.query.employeeId &&
-        req.query.employeeId !== "all"
-        ? Number(req.query.employeeId)
-        : null;
-
-    if (
-      projectId !== null &&
-      (!Number.isInteger(projectId) ||
-        projectId <= 0)
-    ) {
-      return res.status(400).json({
+    if (filters.status) {
+      return res.status(filters.status).json({
         success: false,
-        message: "Invalid project ID",
+        message: filters.message,
       });
-    }
-
-    if (
-      employeeId !== null &&
-      (!Number.isInteger(employeeId) ||
-        employeeId <= 0)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid employee ID",
-      });
-    }
-
-    const conditions = [
-      getProductionDateCondition(
-        period,
-        "de"
-      ),
-    ];
-
-    const queryValues = [];
-
-    if (role === "indexer") {
-      conditions.push("de.user_id = ?");
-      queryValues.push(userId);
-    } else if (role === "teamLead") {
-      conditions.push(
-        "u.team_lead_id = ?",
-        "u.status = 'active'"
-      );
-
-      queryValues.push(userId);
-    } else if (
-      role === "coreTeam" ||
-      role === "administrator"
-    ) {
-      // Include Team Lead and Indexer production in project totals.
-      conditions.push(
-        "r.code IN ('indexer', 'lead')",
-        "u.status = 'active'"
-      );
-    } else {
-      return res.status(403).json({
-        success: false,
-        message:
-          "You are not allowed to access this report",
-      });
-    }
-
-    if (projectId !== null) {
-      conditions.push("de.project_id = ?");
-      queryValues.push(projectId);
-    }
-
-    if (employeeId !== null) {
-      conditions.push("de.user_id = ?");
-      queryValues.push(employeeId);
     }
 
     const [projects] = await db.query(
@@ -1219,27 +872,9 @@ const getProjectProduction = async (req, res) => {
         p.project_name,
         p.client_name,
 
-        COALESCE(
-          SUM(de.docs_received),
-          0
-        ) AS received,
+        ${REPORT_RECEIVED_SQL} AS received,
 
-        COALESCE(
-          SUM(de.docs_completed),
-          0
-        ) AS completed,
-
-        GREATEST(
-          COALESCE(
-            SUM(de.docs_received),
-            0
-          ) -
-          COALESCE(
-            SUM(de.docs_completed),
-            0
-          ),
-          0
-        ) AS pending
+        ${REPORT_COMPLETED_SQL} AS completed
 
       FROM daily_entry de
 
@@ -1249,10 +884,10 @@ const getProjectProduction = async (req, res) => {
       JOIN users u
         ON u.user_id = de.user_id
 
-      JOIN role r
-        ON r.role_id = u.role_id
+      JOIN entry_status es
+        ON es.status_id = de.status_id
 
-      WHERE ${conditions.join(" AND ")}
+      WHERE ${filters.whereSql}
 
       GROUP BY
         p.project_id,
@@ -1260,45 +895,49 @@ const getProjectProduction = async (req, res) => {
         p.project_name,
         p.client_name
 
-      ORDER BY p.project_name ASC
+      ORDER BY
+        p.project_name ASC
       `,
-      queryValues
+      filters.queryValues
     );
 
-    const formattedProjects =
-      projects.map((project) => {
-        const received = Number(
-          project.received || 0
-        );
+    const formattedProjects = projects.map((project) => {
+      const received = Number(
+        project.received || 0
+      );
 
-        const completed = Number(
-          project.completed || 0
-        );
+      const completed = Number(
+        project.completed || 0
+      );
 
-        return {
-          ...project,
+      return {
+        ...project,
+
+        received,
+
+        completed,
+
+        pending: Math.max(
+          received - completed,
+          0
+        ),
+
+        productivity: calculateProductivity({
+          baseMetric: "documents_completed",
           received,
           completed,
-          pending: Number(
-            project.pending || 0
-          ),
-          productivity:
-            calculateProductivity({
-              baseMetric:
-                "documents_completed",
-              received,
-              completed,
-              batchesProcessed: 0,
-              availableHours: 0,
-            }),
-        };
-      });
+          batchesProcessed: 0,
+          availableHours: 0,
+        }),
+      };
+    });
 
     return res.status(200).json({
       success: true,
       count: formattedProjects.length,
       projects: formattedProjects,
     });
+
   } catch (error) {
     console.error(
       "Project Production Report Error:",
@@ -1307,13 +946,11 @@ const getProjectProduction = async (req, res) => {
 
     return res.status(500).json({
       success: false,
-      message:
-        "Failed to load project production report",
+      message: "Failed to load project production report",
       error: error.message,
     });
   }
 };
-
 // ======================================================
 // CORRECTION REQUEST REPORT
 // ======================================================
@@ -1535,9 +1172,9 @@ const getAllDailyEntriesReport = async (req, res) => {
       });
     }
 
-    // Include all historical entries from Indexers and Team Leads.
+    // Preserve all individual entries regardless of the employee's current role.
     const conditions = [
-      "r.code IN ('indexer', 'lead')",
+      "1 = 1",
     ];
 
     // Store parameterized SQL filter values.
@@ -1560,10 +1197,13 @@ const getAllDailyEntriesReport = async (req, res) => {
       `
       SELECT
         de.entry_id AS id,
+        de.entry_type,
         de.user_id AS employee_id,
         u.full_name AS employee_name,
         u.emp_code AS employee_code,
         r.code AS employee_role,
+        r.name AS role_name,
+        p.project_id,
         p.project_name,
 
         DATE_FORMAT(

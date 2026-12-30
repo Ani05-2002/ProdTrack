@@ -44,6 +44,7 @@ export const sidebarConfig = {
   teamLead: [
     { label: "Dashboard", icon: "🏠", page: "dashboard" },
     { label: "Daily Entry", icon: "📝", page: "daily-entry" },
+    { label: "My Daily Entry", icon: "✍️", page: "my-daily-entry" },
     { label: "Daily Work Statement", icon: "📋", page: "daily-work-statement" },
     { label: "My Team", icon: "👥", page: "my-team" },
     { label: "Projects", icon: "📁", page: "projects" },
@@ -60,8 +61,9 @@ export const sidebarConfig = {
     ...common.filter((item) => item.page !== "corrections"),
   ],
 
-  coreTeam: [
+ coreTeam: [
     { label: "Dashboard", icon: "🏠", page: "dashboard" },
+    { label: "Attendance", icon: "🗓️", page: "attendance" },
     { label: "Daily Work Statement", icon: "📋", page: "daily-work-statement" },
     { label: "Analytics & KPIs", icon: "📈", page: "analytics-kpis" },
     { label: "Project Master", icon: "📁", page: "project-master" },
@@ -80,6 +82,7 @@ export const sidebarConfig = {
 
   administrator: [
     { label: "Dashboard", icon: "🏠", page: "dashboard" },
+    { label: "Attendance", icon: "🗓️", page: "attendance" },
     { label: "Users", icon: "👥", page: "users" },
     { label: "Project Master", icon: "📁", page: "project-master" },
     { label: "Assignment Matrix", icon: "🔗", page: "assignment-matrix" },

@@ -6,6 +6,19 @@ const {
   TEAM_LEAD_ROLE_SQL,
 } = require("../../utils/roleSql");
 
+// Identify the role reviewing the leave request.
+const getReviewerRole = (role) => {
+  if (role === "hr") {
+    return "HR";
+  }
+
+  if (role === "administrator") {
+    return "Admin";
+  }
+
+  return "Management";
+};
+
 // Fetch pending leave requests from all active Indexers and Team Leaders.
 const getPendingLeaveRequests = async (req, res) => {
   try {
@@ -35,6 +48,7 @@ const getPendingLeaveRequests = async (req, res) => {
 
      WHERE lr.status = 'PENDING'
         AND u.status = 'active'
+        AND u.deleted_at IS NULL
         AND (
         ${INDEXER_ROLE_SQL}
         OR ${TEAM_LEAD_ROLE_SQL}
@@ -68,6 +82,7 @@ const approveLeaveRequest = async (req, res) => {
   try {
     // Get the logged-in HR user and requested leave ID.
     const hrId = req.user.id;
+    const reviewerRole = getReviewerRole(req.user.role);
     const leaveRequestId = Number(req.params.id);
     const { reviewComment = "" } = req.body || {};
 
@@ -126,7 +141,8 @@ const approveLeaveRequest = async (req, res) => {
       FROM users u
       JOIN role r ON r.role_id = u.role_id
       WHERE u.user_id = ?
-        AND u.status = 'active'
+       AND u.status = 'active'
+       AND u.deleted_at IS NULL
         AND (
             ${INDEXER_ROLE_SQL}
             OR ${TEAM_LEAD_ROLE_SQL}
@@ -138,7 +154,7 @@ const approveLeaveRequest = async (req, res) => {
     );
 
     if (employees.length === 0) {
-      reject(403, "This leave request is not eligible for HR approval");
+      reject(403, "This leave request is not eligible for approval");
     }
 
     // ======================================================
@@ -311,7 +327,7 @@ const approveLeaveRequest = async (req, res) => {
         "Approved leave request",
         "leave_request",
         String(leaveRequestId),
-        `HR approved leave for user ${request.user_id} from ${request.start_date} to ${request.end_date}`,
+        `${reviewerRole} approved leave for user ${request.user_id} from ${request.start_date} to ${request.end_date}`,
       ]
     );
 
@@ -340,7 +356,7 @@ const approveLeaveRequest = async (req, res) => {
       [
         request.user_id,
         "Leave request approved",
-        `Your leave request #${leaveRequestId} has been approved by HR.`,
+        `Your leave request #${leaveRequestId} has been approved by ${reviewerRole}.`,
       ]
     );
 
@@ -389,6 +405,7 @@ const rejectLeaveRequest = async (req, res) => {
   try {
     // Get HR reviewer and leave request details.
     const hrId = req.user.id;
+    const reviewerRole = getReviewerRole(req.user.role);
     const leaveRequestId = Number(req.params.id);
     const { reviewComment = "" } = req.body || {};
 
@@ -417,6 +434,7 @@ const rejectLeaveRequest = async (req, res) => {
       JOIN role r ON r.role_id = u.role_id
       WHERE lr.leave_request_id = ?
         AND u.status = 'active'
+        AND u.deleted_at IS NULL
         AND (
             ${INDEXER_ROLE_SQL}
             OR ${TEAM_LEAD_ROLE_SQL}
@@ -491,7 +509,7 @@ const rejectLeaveRequest = async (req, res) => {
         "Rejected leave request",
         "leave_request",
         String(leaveRequestId),
-        `HR rejected leave request for user ${requests[0].user_id}`,
+        `${reviewerRole} rejected leave request for user ${requests[0].user_id}`,
       ]
     );
 
@@ -520,7 +538,7 @@ const rejectLeaveRequest = async (req, res) => {
       [
         requests[0].user_id,
         "Leave request rejected",
-        `Your leave request #${leaveRequestId} has been rejected by HR.`,
+        `Your leave request #${leaveRequestId} has been rejected by ${reviewerRole}.`,
       ]
     );
 
@@ -574,12 +592,25 @@ const getReviewedLeaveRequests = async (req, res) => {
         u.user_id,
         u.emp_code AS employee_id,
         u.full_name AS employee_name,
-        r.name AS employee_role
-      FROM leave_request lr
-      JOIN users u ON u.user_id = lr.user_id
-      JOIN role r ON r.role_id = u.role_id
+       r.name AS employee_role,
+reviewer.full_name AS reviewer_name,
+reviewer_role.name AS reviewer_role
+
+FROM leave_request lr
+
+JOIN users u
+    ON u.user_id = lr.user_id
+
+JOIN role r
+    ON r.role_id = u.role_id
+LEFT JOIN users reviewer
+    ON reviewer.user_id = lr.reviewed_by
+
+LEFT JOIN role reviewer_role
+    ON reviewer_role.role_id = reviewer.role_id
       WHERE lr.status IN ('APPROVED', 'REJECTED')
-        AND u.status = 'active'
+       AND u.status = 'active'
+       AND u.deleted_at IS NULL
         AND (
               ${INDEXER_ROLE_SQL}
               OR ${TEAM_LEAD_ROLE_SQL}

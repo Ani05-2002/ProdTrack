@@ -48,17 +48,33 @@ a {
   text-decoration: none;
 }
 
-/* Hide all scrollbars globally while keeping scroll functionality intact */
+/* ==========================================
+   GLOBAL HORIZONTAL SCROLLBAR
+========================================== */
+
 * {
-  scrollbar-width: none;
-  /* Firefox */
-  -ms-overflow-style: none;
-  /* IE / Edge */
+  scrollbar-width: auto;
+  -ms-overflow-style: auto;
 }
 
 *::-webkit-scrollbar {
-  display: none;
-  /* Chrome / Safari / WebKit */
+  display: block;
+  height: 7px;
+  width: 0px;
+}
+
+*::-webkit-scrollbar-track {
+  background: #e2e8f0;
+  border-radius: 10px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: #94a3b8;
+  border-radius: 10px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: #64748b;
 }
 
 button,

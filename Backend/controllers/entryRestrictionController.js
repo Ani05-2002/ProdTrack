@@ -456,8 +456,8 @@ async function findRestriction(
     rule.type === "full_day"
       ? "full day"
       : `from ${String(
-          rule.cutoffTime
-        ).slice(0, 5)} IST`;
+        rule.cutoffTime
+      ).slice(0, 5)} IST`;
 
   return {
     blocked: true,
@@ -521,8 +521,16 @@ async function enforceEntryRestriction(
   res,
   next
 ) {
-  // Team Leads are unaffected.
-  if (req.user.role !== "indexer") {
+  // Apply restrictions to Indexers and
+  // Team Leaders submitting personal entries.
+  const isPersonalEntry =
+    req.user.role === "indexer" ||
+    (
+      req.user.role === "teamLead" &&
+      req.body?.entryType === "personal"
+    );
+
+  if (!isPersonalEntry) {
     return next();
   }
 

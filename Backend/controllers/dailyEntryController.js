@@ -1,6 +1,31 @@
 
 const db = require("../config/db");
 
+const resolveEntryType = (role, requestedType) => {
+  const entryType =
+    requestedType === undefined
+      ? role === "teamLead"
+        ? "team"
+        : "personal"
+      : requestedType;
+
+  const allowedTypes =
+    role === "teamLead"
+      ? ["personal", "team"]
+      : role === "indexer"
+        ? ["personal"]
+        : [];
+
+  if (!allowedTypes.includes(entryType)) {
+    throw Object.assign(
+      new Error("Invalid entry type for this user"),
+      { httpStatus: 400 }
+    );
+  }
+
+  return entryType;
+};
+
 // ============================================================
 // INDEXER SHIFT SUBMISSION (IST)
 // ============================================================
@@ -148,12 +173,11 @@ const enforceShiftSubmission = async (
   productionDate,
   statusCode
 ) => {
-
-  // Team Leads are unaffected.
+  // Apply shift submission timing to Indexers and Team Leaders.
   // Saving drafts is unaffected by shift timing.
 
   if (
-    req.user.role !== "indexer" ||
+    !["indexer", "teamLead"].includes(req.user.role) ||
     statusCode !== "submitted"
   ) {
     return;
@@ -224,7 +248,12 @@ const getShiftSubmissionStatus = async (req, res) => {
 const MANUAL_COUNTS_FROM = "2026-11-18";
 const AUTO_COUNTS_FROM = "2026-12-07";
 
-function readManualTeamLeadCounts(req, productionDate, statusCode) {
+function readManualTeamLeadCounts(
+  req,
+  productionDate,
+  statusCode,
+  entryType
+) {
   const counts = {
     completed: null,
     extracted: null,
@@ -232,7 +261,7 @@ function readManualTeamLeadCounts(req, productionDate, statusCode) {
   };
 
   if (
-    req.user.role !== "teamLead" ||
+    entryType !== "team" ||
     productionDate < MANUAL_COUNTS_FROM
   ) {
     return counts;
@@ -303,7 +332,7 @@ function readManualTeamLeadCounts(req, productionDate, statusCode) {
 
 // Calculate received and pending document totals.
 const getDocumentTotals = (
-  req,
+  entryType,
   productionDate,
   manualCounts,
   received,
@@ -311,7 +340,7 @@ const getDocumentTotals = (
 ) => {
   // Preserve Indexer and historical entry functionality.
   if (
-    req.user.role !== "teamLead" ||
+    entryType !== "team" ||
     productionDate < AUTO_COUNTS_FROM
   ) {
     return {
@@ -400,17 +429,10 @@ const getAutomaticTeamLeadCounts = async (
       SUM(de.docs_completed), 0
     ) AS completed,
 
-    COALESCE(
-      SUM(
-        CASE
-          WHEN es.code IN ('reviewed', 'locked')
-            AND de.reviewed_at IS NOT NULL
-            AND de.reviewed_by IS NOT NULL
-          THEN de.batches_processed
-          ELSE 0
-        END
-      ), 0
-    ) AS processed
+   COALESCE(
+  SUM(de.batches_processed),
+  0
+) AS processed
 
   FROM daily_entry de
 
@@ -427,7 +449,7 @@ const getAutomaticTeamLeadCounts = async (
     AND de.production_date = ?
     AND de.team_lead_category_id = ?
 
-    AND r.code = 'indexer'
+    AND de.entry_type = 'personal'
 
     AND es.code IN (
       'submitted',
@@ -735,16 +757,23 @@ const applyAutomaticLocks = async () => {
       JOIN entry_status es
         ON es.status_id = de.status_id
 
-      WHERE es.code = 'reviewed'
-        AND de.locked_at IS NULL
-        AND p.auto_lock_time IS NOT NULL
-        AND p.status = 'active'
-        AND de.reviewed_at IS NOT NULL
+     WHERE es.code = 'reviewed'
 
-        AND DATE_ADD(
-          de.reviewed_at,
-          INTERVAL COALESCE(p.grace_minutes, 0) MINUTE
-        ) <= NOW()
+      -- Handles Indexer and Team Leader personal entries.
+      AND de.entry_type = 'personal'
+
+      AND de.locked_at IS NULL
+      AND p.auto_lock_time IS NOT NULL
+      AND p.status = 'active'
+
+      -- A valid review is required before locking.
+      AND de.reviewed_at IS NOT NULL
+      AND de.reviewed_by IS NOT NULL
+
+      AND DATE_ADD(
+        de.reviewed_at,
+        INTERVAL COALESCE(p.grace_minutes, 0) MINUTE
+      ) <= NOW()
 
       FOR UPDATE
     `);
@@ -850,13 +879,47 @@ const getPendingRequiredGuides = async (
 // ============================================================
 // DAILY ENTRY SUBMISSION NOTIFICATION
 // ============================================================
-
 const sendEntrySubmissionNotification = async (
   executor,
   userId,
-  entryId
+  entryId,
+  entryType,
+  role
 ) => {
   try {
+    // Identify which type of entry was submitted.
+    const isTeamEntry = entryType === "team";
+
+    const isLeadPersonalEntry =
+      role === "teamLead" &&
+      entryType === "personal";
+
+    // Keep Indexer notifications unchanged.
+    let title = "Daily entry submitted";
+
+    let message =
+      `Daily entry #${entryId} was submitted successfully.`;
+
+    let linkHash = "#daily-entry";
+
+    // Team Leader's team production entry.
+    if (isTeamEntry) {
+      title = "Team daily entry submitted";
+
+      message =
+        `Team daily entry #${entryId} was submitted successfully.`;
+    }
+
+    // Team Leader's personal production entry.
+    else if (isLeadPersonalEntry) {
+      title = "Personal daily entry submitted";
+
+      message =
+        `Personal daily entry #${entryId} was submitted successfully.`;
+
+      linkHash = "#my-daily-entry";
+    }
+
     await executor.query(
       `
       INSERT INTO notification
@@ -872,9 +935,9 @@ const sendEntrySubmissionNotification = async (
       SELECT
         ?,
         nt.type_id,
-        'Daily entry submitted',
         ?,
-        '#daily-entry',
+        ?,
+        ?,
         0,
         NOW()
       FROM notification_type nt
@@ -884,7 +947,9 @@ const sendEntrySubmissionNotification = async (
       `,
       [
         userId,
-        `Daily entry #${entryId} was submitted successfully.`,
+        title,
+        message,
+        linkHash,
       ]
     );
   } catch (error) {
@@ -894,7 +959,6 @@ const sendEntrySubmissionNotification = async (
     );
   }
 };
-
 // ============================================================
 // CREATE DAILY ENTRY
 // ============================================================
@@ -921,6 +985,13 @@ const createEntry = async (req, res) => {
       status,
     } = req.body;
 
+    const entryType = resolveEntryType(
+      req.user.role,
+      req.body.entryType
+    );
+
+    const isTeamEntry = entryType === "team";
+
     if (indexerCategoryIds !== undefined) {
       return res.status(400).json({
         success: false,
@@ -937,28 +1008,27 @@ const createEntry = async (req, res) => {
     }
 
     const received =
-      req.user.role === "teamLead"
+      isTeamEntry
         ? Number(documentsReceived || 0)
         : 0;
 
     const completed =
-      req.user.role === "teamLead" &&
+      isTeamEntry &&
         productionDate >= AUTO_COUNTS_FROM
         ? 0
         : Number(documentsCompleted || 0);
 
     const batchesReceivedCount =
-      req.user.role === "teamLead"
+      isTeamEntry
         ? Number(batchesReceived ?? 0)
         : 0;
 
     const processed =
-      req.user.role === "teamLead" &&
+      isTeamEntry &&
         productionDate >= AUTO_COUNTS_FROM
         ? 0
         : Number(batchesProcessed || 0);
 
-    const isTeamLead = req.user.role === "teamLead";
 
     const parsePending = (value) => {
       if (
@@ -972,14 +1042,13 @@ const createEntry = async (req, res) => {
       return Number(value);
     };
 
-    const pendingDocs = isTeamLead
+    const pendingDocs = isTeamEntry
       ? parsePending(documentsPending)
       : null;
 
-    const pendingBatches = isTeamLead
+    const pendingBatches = isTeamEntry
       ? parsePending(batchesPending)
       : null;
-
     const errors = Number(errorsFlagged || 0);
 
     const numericValues = [
@@ -1120,7 +1189,8 @@ const createEntry = async (req, res) => {
     const manualCounts = readManualTeamLeadCounts(
       req,
       productionDate,
-      statusCode
+      statusCode,
+      entryType
     );
 
 
@@ -1178,10 +1248,9 @@ const createEntry = async (req, res) => {
     connection = await db.getConnection();
     await connection.beginTransaction();
 
-    if (req.user.role === "indexer") {
+    if (entryType === "personal") {
       const selectedTeamLeadCategoryId =
         Number(teamLeadCategoryId);
-
       if (
         !Number.isInteger(selectedTeamLeadCategoryId) ||
         selectedTeamLeadCategoryId <= 0
@@ -1225,7 +1294,7 @@ const createEntry = async (req, res) => {
     // Generate Team Lead counts automatically.
 
     if (
-      req.user.role === "teamLead" &&
+      isTeamEntry &&
       productionDate >= AUTO_COUNTS_FROM
     ) {
 
@@ -1246,7 +1315,7 @@ const createEntry = async (req, res) => {
     }
 
     const documentTotals = getDocumentTotals(
-      req,
+      entryType,
       productionDate,
       manualCounts,
       received,
@@ -1260,6 +1329,7 @@ const createEntry = async (req, res) => {
       (
         project_id,
         user_id,
+        entry_type,
         production_date,
         batch_ref,
         category_id,
@@ -1279,16 +1349,17 @@ const createEntry = async (req, res) => {
         status_id,
         submitted_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
       [
         Number(projectId),
         req.user.id,
+        entryType,
         productionDate,
         batchRef,
         categoryId,
 
-        req.user.role === "indexer" && teamLeadCategoryId
+        entryType === "personal" && teamLeadCategoryId
           ? Number(teamLeadCategoryId)
           : null,
 
@@ -1377,7 +1448,9 @@ const createEntry = async (req, res) => {
       await sendEntrySubmissionNotification(
         db,
         req.user.id,
-        entryId
+        entryId,
+        entryType,
+        req.user.role
       );
     }
 
@@ -1439,11 +1512,17 @@ const getMyEntries = async (req, res) => {
   try {
     const userId = req.user.id;
 
+    const entryType = resolveEntryType(
+      req.user.role,
+      req.query.entryType
+    );
+
     const [entries] = await db.query(
       `
       SELECT
         de.entry_id AS id,
         de.entry_id,
+        de.entry_type,
 
         DATE_FORMAT(
           de.production_date,
@@ -1508,12 +1587,13 @@ const getMyEntries = async (req, res) => {
         ON tlrc.category_id = de.team_lead_category_id
 
       WHERE de.user_id = ?
+        AND de.entry_type = ?
 
       ORDER BY
         de.production_date DESC,
         de.entry_id DESC
       `,
-      [userId]
+      [userId, entryType]
     );
 
     if (entries.length === 0) {
@@ -1697,6 +1777,13 @@ const updateEntry = async (req, res) => {
       status = "draft",
     } = req.body;
 
+    const entryType = resolveEntryType(
+      req.user.role,
+      req.body.entryType
+    );
+
+    const isTeamEntry = entryType === "team";
+
     if (indexerCategoryIds !== undefined) {
       return res.status(400).json({
         success: false,
@@ -1745,33 +1832,33 @@ const updateEntry = async (req, res) => {
     };
 
     const pendingDocs =
-      req.user.role === "teamLead"
+      isTeamEntry
         ? parsePending(documentsPending)
         : null;
 
     const pendingBatches =
-      req.user.role === "teamLead"
+      isTeamEntry
         ? parsePending(batchesPending)
         : null;
 
     const received =
-      req.user.role === "teamLead"
+      isTeamEntry
         ? Number(documentsReceived || 0)
         : 0;
 
     const numbers = [
       received,
 
-      req.user.role === "teamLead" &&
+      isTeamEntry &&
         productionDate >= AUTO_COUNTS_FROM
         ? 0
         : documentsCompleted,
 
-      req.user.role === "teamLead"
+      isTeamEntry
         ? batchesReceived
         : 0,
 
-      req.user.role === "teamLead" &&
+      isTeamEntry &&
         productionDate >= AUTO_COUNTS_FROM
         ? 0
         : batchesProcessed,
@@ -1844,7 +1931,8 @@ const updateEntry = async (req, res) => {
     const manualCounts = readManualTeamLeadCounts(
       req,
       productionDate,
-      statusCode
+      statusCode,
+      entryType
     );
 
 
@@ -1878,7 +1966,7 @@ const updateEntry = async (req, res) => {
     // Recalculate automatic counts when updating a Team Lead entry.
 
     if (
-      req.user.role === "teamLead" &&
+      isTeamEntry &&
       productionDate >= AUTO_COUNTS_FROM
     ) {
 
@@ -1899,22 +1987,22 @@ const updateEntry = async (req, res) => {
     }
 
     const documentTotals = getDocumentTotals(
-      req,
+      entryType,
       productionDate,
       manualCounts,
       received,
       pendingDocs
     );
-
     const [entries] = await connection.query(
       `
-      SELECT
-        de.entry_id,
-        de.project_id,
-        de.status_id,
-        de.locked_at,
-        de.submitted_at,
-        es.code AS status
+     SELECT
+      de.entry_id,
+      de.entry_type,
+      de.project_id,
+      de.status_id,
+      de.locked_at,
+      de.submitted_at,
+      es.code AS status
       FROM daily_entry de
       JOIN entry_status es
         ON es.status_id = de.status_id
@@ -1931,7 +2019,14 @@ const updateEntry = async (req, res) => {
 
     const entry = entries[0];
 
-    if (req.user.role === "teamLead") {
+    if (entry.entry_type !== entryType) {
+      reject(
+        400,
+        "The original entry type cannot be changed"
+      );
+    }
+
+    if (isTeamEntry) {
       if (
         !["draft", "submitted"].includes(
           String(entry.status).toLowerCase()
@@ -1955,7 +2050,7 @@ const updateEntry = async (req, res) => {
       }
     }
 
-    if (req.user.role === "indexer") {
+    if (entryType === "personal") {
       const canEditEntry = await getIndexerEditPermission(
         connection,
         entry.status,
@@ -1987,7 +2082,7 @@ const updateEntry = async (req, res) => {
       reject(403, "This active project is not assigned to you");
     }
 
-    if (req.user.role === "indexer") {
+    if (entryType === "personal") {
       const selectedTeamLeadCategoryId =
         Number(teamLeadCategoryId);
 
@@ -2106,7 +2201,7 @@ const updateEntry = async (req, res) => {
         batchRef,
         categoryId,
 
-        req.user.role === "indexer"
+        entryType === "personal"
           ? Number(teamLeadCategoryId)
           : null,
 
@@ -2241,7 +2336,9 @@ const updateEntry = async (req, res) => {
       await sendEntrySubmissionNotification(
         db,
         userId,
-        entryId
+        entryId,
+        entryType,
+        req.user.role
       );
     }
 
@@ -2354,8 +2451,11 @@ const getPendingTeamEntries = async (req, res) => {
         ON tlrc.category_id = de.team_lead_category_id
         AND tlrc.role_type = 'teamLead'
 
-      WHERE u.team_lead_id = ?
-        AND de.user_id <> ?
+      WHERE de.entry_type = 'personal'
+        AND (
+          u.team_lead_id = ?
+          OR de.user_id = ?
+        )
         AND es.code = 'submitted'
         AND de.locked_at IS NULL
 
@@ -2446,8 +2546,11 @@ const reviewEntry = async (req, res) => {
         ON es.status_id = de.status_id
 
       WHERE de.entry_id = ?
-        AND u.team_lead_id = ?
-        AND de.user_id <> ?
+        AND de.entry_type = 'personal'
+        AND (
+          u.team_lead_id = ?
+          OR de.user_id = ?
+        )
 
         AND EXISTS (
           SELECT 1
@@ -2809,101 +2912,127 @@ const getProjectDailySummary = async (req, res) => {
 
     const [previousPendingRows] = await db.query(
       `
-      SELECT
-        de.production_date,
-        SUM(de.docs_pending) AS previousPending
+  SELECT MAX(de.production_date) AS production_date
 
-      FROM daily_entry de
+  FROM daily_entry de
 
-      JOIN users u
-        ON u.user_id = de.user_id
+  JOIN entry_status es
+    ON es.status_id = de.status_id
 
-      JOIN role r
-        ON r.role_id = u.role_id
+  WHERE de.project_id = ?
+    AND de.production_date < ?
+    AND de.production_date >= ?
+    AND de.entry_type = 'team'
 
-      JOIN entry_status es
-        ON es.status_id = de.status_id
+    AND es.code IN (
+      'submitted',
+      'reviewed',
+      'locked'
+    )
 
-      WHERE de.project_id = ?
-        AND de.production_date < ?
-        AND de.production_date >= ?
-
-        AND r.code IN (
-          'teamLead',
-          'team_lead',
-          'lead'
-        )
-
-        AND es.code IN (
-          'submitted',
-          'reviewed',
-          'locked'
-        )
-
-        AND de.docs_pending IS NOT NULL
-
-      GROUP BY de.production_date
-
-      ORDER BY de.production_date DESC
-
-      LIMIT 1
-      `,
+    AND de.docs_pending IS NOT NULL
+  `,
       [
         projectId,
         productionDate,
-        "2026-10-05",
+        "2026-10-05"
       ]
     );
 
-    const previousDayPending = Number(
-      previousPendingRows[0]?.previousPending ?? 0
-    );
+    const previousProductionDate =
+      previousPendingRows[0]?.production_date ?? null;
 
     // --------------------------------------------------------
-    // GET PREVIOUS PENDING BY REPORTING CATEGORY
+    // CALCULATE PREVIOUS PENDING BY REPORTING CATEGORY
     // --------------------------------------------------------
 
     const [previousCategoryPendingRows] = await db.query(
       `
-      SELECT
-        de.category_id,
-        COALESCE(SUM(de.docs_pending), 0) AS pending
+  SELECT
+    t.category_id,
 
-      FROM daily_entry de
+    CASE
+      WHEN t.production_date >= ?
+      THEN GREATEST(
+        CAST(t.received AS SIGNED) -
+        CAST(COALESCE(p.completed, 0) AS SIGNED),
+        0
+      )
+      ELSE t.savedPending
+    END AS pending
 
-      JOIN users u
-        ON u.user_id = de.user_id
+  FROM (
+    SELECT
+      de.production_date,
+      de.category_id,
+      SUM(de.docs_received) AS received,
+      SUM(de.docs_pending) AS savedPending
 
-      JOIN role r
-        ON r.role_id = u.role_id
+    FROM daily_entry de
 
-      JOIN entry_status es
-        ON es.status_id = de.status_id
+    JOIN entry_status es
+      ON es.status_id = de.status_id
 
-      WHERE de.project_id = ?
-        AND de.production_date = ?
+    WHERE de.project_id = ?
+      AND de.production_date = ?
+      AND de.entry_type = 'team'
 
-        AND r.code IN (
-          'teamLead',
-          'team_lead',
-          'lead'
-        )
+      AND es.code IN (
+        'submitted',
+        'reviewed',
+        'locked'
+      )
 
-        AND es.code IN (
-          'submitted',
-          'reviewed',
-          'locked'
-        )
+      AND de.docs_pending IS NOT NULL
 
-        AND de.docs_pending IS NOT NULL
+    GROUP BY
+      de.production_date,
+      de.category_id
+  ) t
 
-      GROUP BY de.category_id
-      `,
+  LEFT JOIN (
+    SELECT
+      de.team_lead_category_id AS category_id,
+      SUM(de.docs_completed) AS completed
+
+    FROM daily_entry de
+
+    JOIN entry_status es
+      ON es.status_id = de.status_id
+
+    WHERE de.project_id = ?
+      AND de.production_date = ?
+      AND de.entry_type = 'personal'
+
+      AND de.team_lead_category_id IS NOT NULL
+
+      AND es.code IN (
+        'submitted',
+        'reviewed',
+        'locked'
+      )
+
+    GROUP BY de.team_lead_category_id
+  ) p
+    ON p.category_id = t.category_id
+  `,
       [
+        AUTO_COUNTS_FROM,
         projectId,
-        previousPendingRows[0]?.production_date ?? null,
+        previousProductionDate,
+        projectId,
+        previousProductionDate
       ]
     );
+
+    // Calculate overall previous-day pending.
+
+    const previousDayPending =
+      previousCategoryPendingRows.reduce(
+        (total, row) =>
+          total + Number(row.pending ?? 0),
+        0
+      );
 
     const backlogWorkflowStartDate = "2026-10-05";
 
@@ -2918,11 +3047,7 @@ const getProjectDailySummary = async (req, res) => {
         COALESCE(
           SUM(
             CASE
-              WHEN r.code IN (
-                'teamLead',
-                'team_lead',
-                'lead'
-              )
+              WHEN de.entry_type = 'team'
               THEN de.docs_received
               ELSE 0
             END
@@ -2933,10 +3058,15 @@ const getProjectDailySummary = async (req, res) => {
         COALESCE(
           SUM(
             CASE
-              WHEN r.code = 'indexer'
-                AND es.code IN ('reviewed', 'locked')
-                AND de.reviewed_at IS NOT NULL
-                AND de.reviewed_by IS NOT NULL
+              WHEN de.entry_type = 'personal'
+                AND (
+                  de.production_date >= '${AUTO_COUNTS_FROM}'
+                  OR (
+                    es.code IN ('reviewed', 'locked')
+                    AND de.reviewed_at IS NOT NULL
+                    AND de.reviewed_by IS NOT NULL
+                  )
+                )
 
               THEN de.docs_completed
               ELSE 0
@@ -2989,11 +3119,7 @@ const getProjectDailySummary = async (req, res) => {
 
         SUM(
           CASE
-            WHEN r.code IN (
-              'teamLead',
-              'team_lead',
-              'lead'
-            )
+            WHEN de.entry_type = 'team'
               AND de.submitted_at IS NOT NULL
 
             THEN de.team_lead_docs_completed
@@ -3004,11 +3130,7 @@ const getProjectDailySummary = async (req, res) => {
         COALESCE(
           SUM(
             CASE
-              WHEN r.code IN (
-                'teamLead',
-                'team_lead',
-                'lead'
-              )
+              WHEN de.entry_type = 'team'
                 AND de.submitted_at IS NOT NULL
 
               THEN de.extracted_documents
@@ -3020,11 +3142,7 @@ const getProjectDailySummary = async (req, res) => {
 
         SUM(
           CASE
-            WHEN r.code IN (
-              'teamLead',
-              'team_lead',
-              'lead'
-            )
+            WHEN de.entry_type = 'team'
               AND de.submitted_at IS NOT NULL
 
             THEN de.team_lead_batches_processed
@@ -3035,11 +3153,7 @@ const getProjectDailySummary = async (req, res) => {
         COALESCE(
           SUM(
             CASE
-              WHEN r.code IN (
-                'teamLead',
-                'team_lead',
-                'lead'
-              )
+              WHEN de.entry_type = 'team'
               THEN de.docs_received
               ELSE 0
             END
@@ -3050,10 +3164,15 @@ const getProjectDailySummary = async (req, res) => {
         COALESCE(
           SUM(
             CASE
-              WHEN r.code = 'indexer'
-                AND es.code IN ('reviewed', 'locked')
-                AND de.reviewed_at IS NOT NULL
-                AND de.reviewed_by IS NOT NULL
+              WHEN de.entry_type = 'personal'
+                AND (
+                  de.production_date >= '${AUTO_COUNTS_FROM}'
+                  OR (
+                    es.code IN ('reviewed', 'locked')
+                    AND de.reviewed_at IS NOT NULL
+                    AND de.reviewed_by IS NOT NULL
+                  )
+                )
 
               THEN de.docs_completed
               ELSE 0
@@ -3107,17 +3226,9 @@ const getProjectDailySummary = async (req, res) => {
     ) AS completed,
 
     COALESCE(
-      SUM(
-        CASE
-          WHEN es.code IN ('reviewed', 'locked')
-            AND de.reviewed_at IS NOT NULL
-            AND de.reviewed_by IS NOT NULL
-          THEN de.batches_processed
-          ELSE 0
-        END
-      ),
-      0
-    ) AS batchesProcessed
+  SUM(de.batches_processed),
+  0
+) AS batchesProcessed
 
   FROM daily_entry de
 
@@ -3134,8 +3245,7 @@ const getProjectDailySummary = async (req, res) => {
     AND de.production_date = ?
 
     AND de.team_lead_category_id IS NOT NULL
-    AND r.code = 'indexer'
-
+AND de.entry_type = 'personal'
     AND es.code IN (
       'submitted',
       'reviewed',
@@ -3187,11 +3297,7 @@ const getProjectDailySummary = async (req, res) => {
 
       JOIN role leadRole
         ON leadRole.role_id = leadUser.role_id
-        AND leadRole.code IN (
-          'teamLead',
-          'team_lead',
-          'lead'
-        )
+        AND tlEntry.entry_type = 'team'
 
       JOIN daily_entry_indexer_category mapping
         ON mapping.entry_id = tlEntry.entry_id
@@ -3207,7 +3313,7 @@ const getProjectDailySummary = async (req, res) => {
 
       JOIN role indexerRole
         ON indexerRole.role_id = indexerUser.role_id
-        AND indexerRole.code = 'indexer'
+        AND idx.entry_type = 'personal'
 
       JOIN entry_status idxStatus
         ON idxStatus.status_id = idx.status_id
@@ -3248,11 +3354,7 @@ const getProjectDailySummary = async (req, res) => {
 
         SUM(
           CASE
-            WHEN r.code IN (
-              'teamLead',
-              'team_lead',
-              'lead'
-            )
+            WHEN de.entry_type = 'team'
               AND de.submitted_at IS NOT NULL
 
             THEN de.team_lead_docs_completed
@@ -3263,11 +3365,7 @@ const getProjectDailySummary = async (req, res) => {
         COALESCE(
           SUM(
             CASE
-              WHEN r.code IN (
-                'teamLead',
-                'team_lead',
-                'lead'
-              )
+              WHEN de.entry_type = 'team'
                 AND de.submitted_at IS NOT NULL
 
               THEN de.extracted_documents
@@ -3279,11 +3377,7 @@ const getProjectDailySummary = async (req, res) => {
 
         SUM(
           CASE
-            WHEN r.code IN (
-              'teamLead',
-              'team_lead',
-              'lead'
-            )
+            WHEN de.entry_type = 'team'
               AND de.submitted_at IS NOT NULL
 
             THEN de.team_lead_batches_processed
@@ -3294,11 +3388,7 @@ const getProjectDailySummary = async (req, res) => {
         COALESCE(
           SUM(
             CASE
-              WHEN r.code IN (
-                'teamLead',
-                'team_lead',
-                'lead'
-              )
+              WHEN de.entry_type = 'team'
               THEN de.docs_received
               ELSE 0
             END
@@ -3309,10 +3399,15 @@ const getProjectDailySummary = async (req, res) => {
         COALESCE(
           SUM(
             CASE
-              WHEN r.code = 'indexer'
-                AND es.code IN ('reviewed', 'locked')
-                AND de.reviewed_at IS NOT NULL
-                AND de.reviewed_by IS NOT NULL
+              WHEN de.entry_type = 'personal'
+                AND (
+                  de.production_date >= '${AUTO_COUNTS_FROM}'
+                  OR (
+                    es.code IN ('reviewed', 'locked')
+                    AND de.reviewed_at IS NOT NULL
+                    AND de.reviewed_by IS NOT NULL
+                  )
+                )
 
               THEN de.docs_completed
               ELSE 0
@@ -3324,11 +3419,7 @@ const getProjectDailySummary = async (req, res) => {
         COALESCE(
           SUM(
             CASE
-              WHEN r.code IN (
-                'teamLead',
-                'team_lead',
-                'lead'
-              )
+              WHEN de.entry_type = 'team'
               THEN de.batches_received
               ELSE 0
             END
@@ -3339,10 +3430,15 @@ const getProjectDailySummary = async (req, res) => {
         COALESCE(
           SUM(
             CASE
-              WHEN r.code = 'indexer'
-                AND es.code IN ('reviewed', 'locked')
-                AND de.reviewed_at IS NOT NULL
-                AND de.reviewed_by IS NOT NULL
+              WHEN de.entry_type = 'personal'
+                AND (
+                  de.production_date >= '${AUTO_COUNTS_FROM}'
+                  OR (
+                    es.code IN ('reviewed', 'locked')
+                    AND de.reviewed_at IS NOT NULL
+                    AND de.reviewed_by IS NOT NULL
+                  )
+                )
 
               THEN de.batches_processed
               ELSE 0
@@ -3354,11 +3450,7 @@ const getProjectDailySummary = async (req, res) => {
         COALESCE(
           SUM(
             CASE
-              WHEN r.code IN (
-                'teamLead',
-                'team_lead',
-                'lead'
-              )
+              WHEN de.entry_type = 'team'
               THEN de.docs_pending
               ELSE 0
             END
@@ -3369,11 +3461,7 @@ const getProjectDailySummary = async (req, res) => {
         COALESCE(
           SUM(
             CASE
-              WHEN r.code IN (
-                'teamLead',
-                'team_lead',
-                'lead'
-              )
+              WHEN de.entry_type = 'team'
               THEN de.batches_pending
               ELSE 0
             END
@@ -3420,11 +3508,7 @@ const getProjectDailySummary = async (req, res) => {
         COALESCE(
           SUM(
             CASE
-              WHEN r.code IN (
-                'teamLead',
-                'team_lead',
-                'lead'
-              )
+              WHEN de.entry_type = 'team'
               THEN de.docs_received
               ELSE 0
             END
@@ -3435,10 +3519,15 @@ const getProjectDailySummary = async (req, res) => {
         COALESCE(
           SUM(
             CASE
-              WHEN r.code = 'indexer'
-                AND es.code IN ('reviewed', 'locked')
-                AND de.reviewed_at IS NOT NULL
-                AND de.reviewed_by IS NOT NULL
+              WHEN de.entry_type = 'personal'
+                AND (
+                  de.production_date >= '${AUTO_COUNTS_FROM}'
+                  OR (
+                    es.code IN ('reviewed', 'locked')
+                    AND de.reviewed_at IS NOT NULL
+                    AND de.reviewed_by IS NOT NULL
+                  )
+                )
 
               THEN de.docs_completed
               ELSE 0
@@ -3450,11 +3539,7 @@ const getProjectDailySummary = async (req, res) => {
         COALESCE(
           SUM(
             CASE
-              WHEN r.code IN (
-                'teamLead',
-                'team_lead',
-                'lead'
-              )
+              WHEN de.entry_type = 'team'
               THEN de.batches_received
               ELSE 0
             END
@@ -3465,10 +3550,15 @@ const getProjectDailySummary = async (req, res) => {
         COALESCE(
           SUM(
             CASE
-              WHEN r.code = 'indexer'
-                AND es.code IN ('reviewed', 'locked')
-                AND de.reviewed_at IS NOT NULL
-                AND de.reviewed_by IS NOT NULL
+              WHEN de.entry_type = 'personal'
+                  AND (
+                    de.production_date >= '${AUTO_COUNTS_FROM}'
+                    OR (
+                      es.code IN ('reviewed', 'locked')
+                      AND de.reviewed_at IS NOT NULL
+                      AND de.reviewed_by IS NOT NULL
+                    )
+                  )
 
               THEN de.batches_processed
               ELSE 0
@@ -3696,7 +3786,12 @@ const getProjectDailySummary = async (req, res) => {
           0
         );
 
-        const pending = manualDocumentsPending;
+        const pending = useAutomaticCounts
+          ? Math.max(
+            0,
+            categoryReceived - categoryCompleted
+          )
+          : manualDocumentsPending;
 
         // Return both displayed production totals and
         // reviewed Indexer counts for Team Lead reference.

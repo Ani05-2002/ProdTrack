@@ -27,6 +27,8 @@ import {
   IconButton,
   Divider,
   CircularProgress,
+  Tabs,
+  Tab,
 } from "@mui/material";
 import ArrowForwardRoundedIcon from "@mui/icons-material/ArrowForwardRounded";
 import PendingActionsRoundedIcon from "@mui/icons-material/PendingActionsRounded";
@@ -61,13 +63,24 @@ const correctionStatusStyles = {
   },
 };
 
-function IndexerCorrectionRequestsIndexer({ user, onNavigate, }) {
+function IndexerCorrectionRequestsIndexer({
+  user,
+  roleKey,
+  onNavigate,
+}) {
   const toast = useToast();
   const [requestsIndexer, setRequestsIndexer] = useState([]);
   const [indexerPage, setIndexerPage] = useState(0);
   const INDEXER_ROWS_PER_PAGE = 10;
 
-  const userName = user?.name || "Indexer";
+  const isTeamLead = roleKey === "teamLead";
+
+  const personalRoleLabel = isTeamLead
+    ? "Team Leader"
+    : "Indexer";
+
+  const userName =
+    user?.name || personalRoleLabel;
 
   const userInitials = userName
     .split(" ")
@@ -139,7 +152,7 @@ function IndexerCorrectionRequestsIndexer({ user, onNavigate, }) {
               mb: 0.7,
             }}
           >
-            ProdTrack · Indexer
+            ProdTrack · {personalRoleLabel}
           </Typography>
 
           <Typography
@@ -179,8 +192,14 @@ function IndexerCorrectionRequestsIndexer({ user, onNavigate, }) {
         }}
       >
         {[
-          "Indexer submits",
-          "Lead / Core review",
+          isTeamLead
+            ? "Team Leader submits"
+            : "Indexer submits",
+
+          isTeamLead
+            ? "Authorized approver reviews"
+            : "Lead / Core review",
+
           "Approve / Reject",
           "Audit log update",
         ].map((item, index) => (
@@ -1382,22 +1401,144 @@ function CorrectionsAdministrator() {
     </>
   );
 }
+
+// ============================================================
+// TEAM LEADER CORRECTION APPROVALS AND PERSONAL HISTORY
+// ============================================================
+
+function TeamLeadCorrectionWorkspace(props) {
+
+  const [activeTab, setActiveTab] = useState(
+    props.navigationData?.correctionTab === "personal"
+      ? "personal"
+      : "team"
+  );
+
+  // Open personal correction history when redirected
+  // after submitting a personal correction request.
+  useEffect(() => {
+
+    setActiveTab(
+      props.navigationData?.correctionTab === "personal"
+        ? "personal"
+        : "team"
+    );
+
+  }, [props.navigationData]);
+
+  return (
+    <Box sx={{ width: "100%" }}>
+
+      {/* TEAM LEADER CORRECTION TABS */}
+
+      <Paper
+        elevation={0}
+        sx={{
+          mb: 2.5,
+          border: "1px solid #dce3ec",
+          borderRadius: "10px",
+          backgroundColor: "rgba(255,255,255,0.65)",
+          overflow: "hidden",
+        }}
+      >
+        <Tabs
+          value={activeTab}
+          onChange={(_, newValue) =>
+            setActiveTab(newValue)
+          }
+          variant="scrollable"
+          scrollButtons="auto"
+          sx={{
+            px: 1.5,
+            minHeight: 48,
+
+            "& .MuiTab-root": {
+              textTransform: "none",
+              fontWeight: 700,
+              fontSize: 13,
+              minHeight: 48,
+              px: 3,
+            },
+
+            "& .Mui-selected": {
+              color: "#3478ed",
+            },
+
+            "& .MuiTabs-indicator": {
+              backgroundColor: "#3478ed",
+              height: 3,
+            },
+          }}
+        >
+          <Tab
+            label="Team Approvals"
+            value="team"
+          />
+
+          <Tab
+            label="My Correction Requests"
+            value="personal"
+          />
+        </Tabs>
+      </Paper>
+
+      {/* DISPLAY SELECTED COMPONENT */}
+
+      {activeTab === "team" ? (
+
+        <CorrectionsCoreTeam
+          {...props}
+        />
+
+      ) : (
+
+        <IndexerCorrectionRequestsIndexer
+          {...props}
+        />
+
+      )}
+
+    </Box>
+  );
+}
 void ApprovalsTeamLead;
 void CorrectionsAdministrator;
 export default function CorrectionApprovals(props) {
   switch (props.roleKey) {
+
     case "indexer":
-      return <IndexerCorrectionRequestsIndexer {...props} />;
+      return (
+        <IndexerCorrectionRequestsIndexer
+          {...props}
+        />
+      );
+
     case "teamLead":
-      return <CorrectionsCoreTeam roleKey={props.roleKey}
-        roleLabel={props.roleLabel}{...props} />;
+      return (
+        <TeamLeadCorrectionWorkspace
+          {...props}
+        />
+      );
+
     case "coreTeam":
-      return <CorrectionsCoreTeam roleKey={props.roleKey}
-        roleLabel={props.roleLabel}{...props} />;
+      return (
+        <CorrectionsCoreTeam
+          {...props}
+        />
+      );
+
     case "administrator":
-      return <CorrectionsCoreTeam roleKey={props.roleKey}
-        roleLabel={props.roleLabel}{...props} />;
+      return (
+        <CorrectionsCoreTeam
+          {...props}
+        />
+      );
+
     default:
-      return <IndexerCorrectionRequestsIndexer {...props} />;
+      return (
+        <IndexerCorrectionRequestsIndexer
+          {...props}
+        />
+      );
   }
 }

@@ -14,7 +14,7 @@ import {
 import { useEffect, useState } from "react";
 import apiRequest from "../lib/api.js";
 import { useToast } from "../components/ToastProvider.jsx";
-import ManageEmployeeBreaks from "../components/ManageEmployeeBreaks.jsx";
+
 
 // ─── Design tokens — databin.in/kavya ────────────────────────────────────────
 const FONT =
@@ -304,10 +304,6 @@ export default function MyTeam({
             flexWrap: "wrap",
           }}
         >
-
-          {/* CONFIGURE BREAKS BUTTON */}
-
-          <ManageEmployeeBreaks />
 
           {/* EXISTING TEAM REPORT BUTTON */}
 

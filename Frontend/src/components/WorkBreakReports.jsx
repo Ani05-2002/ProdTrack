@@ -402,6 +402,11 @@ export default function WorkBreakReports() {
     const summary =
         currentReport?.summary || {};
 
+    const hasExceededBreak = (employee) =>
+        employee.hasExceededBreak === true ||
+        Number(employee.exceededSeconds || 0) > 0 ||
+        employee.status === "BREAK_EXCEEDED";
+
     // ==================================================
     // FILTER EMPLOYEES
     // ==================================================
@@ -425,7 +430,18 @@ export default function WorkBreakReports() {
 
             const matchesStatus =
                 statusFilter === "ALL" ||
-                employee.status === statusFilter;
+                (
+                    statusFilter === "BREAK_EXCEEDED"
+                        ? hasExceededBreak(employee)
+
+                        : statusFilter === "ON_BREAK"
+                            ? [
+                                "ON_BREAK",
+                                "BREAK_EXCEEDED",
+                            ].includes(employee.status)
+
+                            : employee.status === statusFilter
+                );
 
             return matchesSearch && matchesStatus;
         }
@@ -523,8 +539,8 @@ export default function WorkBreakReports() {
     const cards = [
 
         {
-            title: "Total Indexers",
-            value: summary.totalIndexers || 0,
+            title: "Total Employees",
+            value: summary.totalEmployees ?? summary.totalIndexers ?? 0,
             icon: GroupsRoundedIcon,
             color: "#2563eb",
             background: "#dbeafe",
@@ -624,6 +640,7 @@ export default function WorkBreakReports() {
             >
                 Monitor recorded working hours,
                 break durations and exceeded break time.
+                Break Exceeded includes active and completed exceeded breaks.
                 All times are displayed in IST.
             </Typography>
 
@@ -1101,6 +1118,24 @@ export default function WorkBreakReports() {
                                                         fontSize: 11,
                                                     }}
                                                 />
+
+                                                {hasExceededBreak(employee) &&
+                                                    employee.status !== "BREAK_EXCEEDED" && (
+
+                                                        <Box sx={{ mt: 0.5 }}>
+                                                            <Chip
+                                                                size="small"
+                                                                label="Break Exceeded"
+                                                                sx={{
+                                                                    bgcolor: STATUS.BREAK_EXCEEDED.background,
+                                                                    color: STATUS.BREAK_EXCEEDED.color,
+                                                                    fontWeight: 700,
+                                                                    fontSize: 11,
+                                                                }}
+                                                            />
+                                                        </Box>
+
+                                                    )}
 
                                                 {employee.activeBreakName && (
 

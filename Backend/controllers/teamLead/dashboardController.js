@@ -23,41 +23,61 @@ const getTeamLeadDashboard = async (req, res) => {
     const memberIds = await getTeamMemberIds(teamLeadId);
     const teamSize = memberIds.length;
 
-    if (teamSize === 0) {
-      return res.status(200).json({
-        success: true,
-        dashboard: {
-          teamSize: 0,
-          completedToday: 0,
-          pendingApprovals: 0,
-          ackCompliance: { rate: 0, acknowledged: 0, total: 0, pending: 0 },
-        },
-      });
-    }
+    // Include Team Leader's personal production
+    // without increasing the team size.
 
-    const placeholders = memberIds.map(() => "?").join(",");
+    const productionUserIds = [
+      ...new Set([teamLeadId, ...memberIds])
+    ];
 
-    // Today's production totals for the whole team.
+    const productionPlaceholders =
+      productionUserIds.map(() => "?").join(",");
+
+    // Today's personal production totals.
+
     const [prodRows] = await db.query(
-      `SELECT
-     COALESCE(SUM(de.docs_completed), 0) AS completed_today
-   FROM daily_entry de
-   JOIN entry_status es
-     ON es.status_id = de.status_id
-   WHERE de.user_id IN (${placeholders})
-     AND de.production_date = CURDATE()
-     AND es.code IN ('submitted', 'reviewed', 'locked')`,
-      memberIds
+      `
+  SELECT
+    COALESCE(SUM(de.docs_completed), 0)
+      AS completed_today
+
+  FROM daily_entry de
+
+  JOIN entry_status es
+    ON es.status_id = de.status_id
+
+  WHERE de.user_id IN (${productionPlaceholders})
+    AND de.production_date = CURDATE()
+    AND de.entry_type = 'personal'
+
+    AND es.code IN (
+      'submitted',
+      'reviewed',
+      'locked'
+    )
+  `,
+      productionUserIds
     );
 
     // Pending correction requests raised by team members.
+
     const [corrRows] = await db.query(
-      `SELECT COUNT(*) AS pending_approvals
-       FROM correction_request cr
-       JOIN correction_status cs ON cs.status_id = cr.status_id
-       WHERE cr.requested_by IN (${placeholders})
-         AND cs.code = 'pending'`,
-      memberIds
+      `
+  SELECT COUNT(*) AS pending_approvals
+
+  FROM correction_request cr
+
+  JOIN correction_status cs
+    ON cs.status_id = cr.status_id
+
+  JOIN users u
+    ON u.user_id = cr.requested_by
+
+  WHERE u.team_lead_id = ?
+    AND u.status = 'active'
+    AND cs.code = 'pending'
+  `,
+      [teamLeadId]
     );
 
     // Guide acknowledgement compliance.
@@ -86,9 +106,11 @@ const getTeamLeadDashboard = async (req, res) => {
     const ackedPairs = Number(ackRows[0].acked_pairs) || 0;
 
     const ackRate =
-      totalPairs > 0
-        ? Math.round((ackedPairs / totalPairs) * 100)
-        : 100;
+      teamSize === 0
+        ? 0
+        : totalPairs > 0
+          ? Math.round((ackedPairs / totalPairs) * 100)
+          : 100;
 
     return res.status(200).json({
       success: true,
@@ -122,55 +144,95 @@ const getTeamLeadDashboard = async (req, res) => {
 const getTeamProductivity = async (req, res) => {
   try {
     const teamLeadId = req.user.id;
-    const memberIds = await getTeamMemberIds(teamLeadId);
 
-    if (memberIds.length === 0) {
-      return res.status(200).json({
-        success: true,
-        productivity: [],
-      });
-    }
+    const memberIds =
+      await getTeamMemberIds(teamLeadId);
 
-    const placeholders = memberIds.map(() => "?").join(",");
+    const productionUserIds = [
+      ...new Set([teamLeadId, ...memberIds])
+    ];
+
+    const placeholders =
+      productionUserIds.map(() => "?").join(",");
 
     const [rows] = await db.query(
-      `SELECT
-     grp.prod_date AS production_date,
-     DAYNAME(grp.prod_date) AS day_name,
-     LEFT(DAYNAME(grp.prod_date), 3) AS day_short,
-     grp.received,
-     grp.completed
-   FROM (
-     SELECT
-       DATE(de.production_date) AS prod_date,
-       COALESCE(SUM(de.docs_received), 0) AS received,
-       COALESCE(
-         SUM(
-           CASE
-             WHEN es.code IN ('reviewed', 'locked')
-             THEN de.docs_completed
-             ELSE 0
-           END
-         ), 0
-       ) AS completed
-     FROM daily_entry de
-     JOIN entry_status es
-       ON es.status_id = de.status_id
-     WHERE de.user_id IN (${placeholders})
-       AND de.production_date >= DATE_SUB(CURDATE(), INTERVAL 6 DAY)
-       AND de.production_date <= CURDATE()
-     GROUP BY DATE(de.production_date)
-   ) grp
-   ORDER BY grp.prod_date ASC`,
-      memberIds
+      `
+      SELECT
+        de.production_date AS production_date,
+
+        DAYNAME(de.production_date) AS day_name,
+
+        LEFT(
+          DAYNAME(de.production_date),
+          3
+        ) AS day_short,
+
+        COALESCE(
+          SUM(
+            CASE
+              WHEN de.entry_type = 'team'
+                AND de.user_id = ?
+              THEN de.docs_received
+              ELSE 0
+            END
+          ),
+          0
+        ) AS received,
+
+        COALESCE(
+          SUM(
+            CASE
+              WHEN de.entry_type = 'personal'
+                AND (
+                  de.production_date >= ?
+                  OR es.code IN ('reviewed', 'locked')
+                )
+              THEN de.docs_completed
+              ELSE 0
+            END
+          ),
+          0
+        ) AS completed
+
+      FROM daily_entry de
+
+      JOIN entry_status es
+        ON es.status_id = de.status_id
+
+      WHERE de.user_id IN (${placeholders})
+
+        AND de.production_date >=
+          DATE_SUB(CURDATE(), INTERVAL 6 DAY)
+
+        AND de.production_date <= CURDATE()
+
+        AND es.code IN (
+          'submitted',
+          'reviewed',
+          'locked'
+        )
+
+      GROUP BY de.production_date
+
+      ORDER BY de.production_date ASC
+      `,
+      [
+        teamLeadId,
+        "2026-12-07",
+        ...productionUserIds
+      ]
     );
 
     return res.status(200).json({
       success: true,
       productivity: rows,
     });
+
   } catch (err) {
-    console.error("Team Productivity Error:", err);
+    console.error(
+      "Team Productivity Error:",
+      err
+    );
 
     return res.status(500).json({
       success: false,
@@ -230,7 +292,7 @@ const getCompletionSplit = async (req, res) => {
       JOIN entry_status es ON es.status_id = de.status_id
       WHERE de.project_id IN (${placeholders})
         AND u.user_id = ?
-        AND r.code IN ('teamLead', 'team_lead', 'lead')
+        AND de.entry_type = 'team'
         AND es.code IN ('submitted', 'reviewed', 'locked')
       `,
       [...projectIds, teamLeadId]
@@ -262,11 +324,18 @@ const getCompletionSplit = async (req, res) => {
       JOIN entry_status es ON es.status_id = de.status_id
 
       WHERE de.project_id IN (${placeholders})
-        AND u.team_lead_id = ?
-        AND r.code = 'indexer'
+        AND (
+          u.team_lead_id = ?
+          OR u.user_id = ?
+        )
+        AND de.entry_type = 'personal'
         AND es.code IN ('submitted', 'reviewed', 'locked')
       `,
-      [...projectIds, teamLeadId]
+      [
+        ...projectIds,
+        teamLeadId,
+        teamLeadId
+      ]
     );
 
     // Converts SQL totals to numbers.
@@ -326,7 +395,7 @@ const getDashboardTeamMembers = async (req, res) => {
         COALESCE(
   SUM(
     CASE
-      WHEN es.code IN ('reviewed', 'locked')
+      WHEN es.code IN ('submitted', 'reviewed', 'locked')
       THEN de.docs_completed
       ELSE 0
     END
@@ -342,6 +411,7 @@ const getDashboardTeamMembers = async (req, res) => {
       LEFT JOIN daily_entry de
   ON de.user_id = u.user_id
  AND de.production_date = CURDATE()
+ AND de.entry_type = 'personal'
 
 LEFT JOIN entry_status es
   ON es.status_id = de.status_id
@@ -422,7 +492,7 @@ LEFT JOIN entry_status es
       const initials =
         nameParts.length >= 2
           ? nameParts[0][0] +
-            nameParts[nameParts.length - 1][0]
+          nameParts[nameParts.length - 1][0]
           : m.full_name.substring(0, 2).toUpperCase();
 
       // Map attendance_status.code to display label.
@@ -546,79 +616,175 @@ const getTeamAvailability = async (req, res) => {
 // 6. AVAILABILITY PRODUCTIVITY
 // GET /api/team-lead/dashboard/availability-productivity
 // ─────────────────────────────────────────────────────────────────────────────
-
 const getAvailabilityProductivity = async (req, res) => {
   try {
     const teamLeadId = req.user.id;
 
-    const memberIds = await getTeamMemberIds(teamLeadId);
+    const memberIds =
+      await getTeamMemberIds(teamLeadId);
 
     const totalMembers = memberIds.length;
 
-    if (totalMembers === 0) {
-      return res.status(200).json({
-        success: true,
-        productivity: {
-          totalMembers: 0,
-          availableMembers: 0,
-          onLeave: 0,
-          receivedToday: 0,
-          completedToday: 0,
-          completionRate: 0,
-          averagePerAvailableMember: 0,
-        },
-      });
-    }
+    // Include the Team Leader in production calculations.
 
-    const placeholders = memberIds.map(() => "?").join(",");
+    const productionUserIds = [
+      ...new Set([teamLeadId, ...memberIds])
+    ];
+
+    const placeholders =
+      productionUserIds.map(() => "?").join(",");
+
+    // Calculate leave for members and Team Leader separately.
 
     const [leaveRows] = await db.query(
-      `SELECT COUNT(DISTINCT a.user_id) AS on_leave
-       FROM attendance a
-       JOIN attendance_status ats ON ats.status_id = a.status_id
-       WHERE a.user_id IN (${placeholders})
-         AND a.att_date = CURDATE()
-         AND ats.code IN ('planned_leave','sick_leave')`,
-      memberIds
+      `
+      SELECT
+
+        COUNT(
+          DISTINCT CASE
+            WHEN a.user_id <> ?
+            THEN a.user_id
+          END
+        ) AS on_leave,
+
+        COALESCE(
+          MAX(
+            CASE
+              WHEN a.user_id = ?
+              THEN 1
+              ELSE 0
+            END
+          ),
+          0
+        ) AS leader_on_leave
+
+      FROM attendance a
+
+      JOIN attendance_status ats
+        ON ats.status_id = a.status_id
+
+      WHERE a.user_id IN (${placeholders})
+
+        AND a.att_date = CURDATE()
+
+        AND ats.code IN (
+          'planned_leave',
+          'sick_leave'
+        )
+      `,
+      [
+        teamLeadId,
+        teamLeadId,
+        ...productionUserIds
+      ]
     );
+
+    // Calculate team and personal production separately.
 
     const [prodRows] = await db.query(
-      `SELECT
-     COALESCE(SUM(de.docs_received), 0) AS received_today,
+      `
+      SELECT
 
-     COALESCE(
-       SUM(
-         CASE
-           WHEN es.code IN ('reviewed', 'locked')
-           THEN de.docs_completed
-           ELSE 0
-         END
-       ), 0
-     ) AS completed_today
+        COALESCE(
+          SUM(
+            CASE
+              WHEN de.entry_type = 'team'
+                AND de.user_id = ?
+              THEN de.docs_received
+              ELSE 0
+            END
+          ),
+          0
+        ) AS received_today,
 
-   FROM daily_entry de
-   JOIN entry_status es
-     ON es.status_id = de.status_id
+        COALESCE(
+          SUM(
+            CASE
+              WHEN de.entry_type = 'personal'
+              THEN de.docs_completed
+              ELSE 0
+            END
+          ),
+          0
+        ) AS completed_today,
 
-   WHERE de.user_id IN (${placeholders})
-     AND de.production_date = CURDATE()`,
-      memberIds
+        COALESCE(
+          SUM(
+            CASE
+              WHEN de.entry_type = 'personal'
+                AND de.user_id = ?
+              THEN de.docs_completed
+              ELSE 0
+            END
+          ),
+          0
+        ) AS leader_completed_today
+
+      FROM daily_entry de
+
+      JOIN entry_status es
+        ON es.status_id = de.status_id
+
+      WHERE de.user_id IN (${placeholders})
+
+        AND de.production_date = CURDATE()
+
+        AND es.code IN (
+          'submitted',
+          'reviewed',
+          'locked'
+        )
+      `,
+      [
+        teamLeadId,
+        teamLeadId,
+        ...productionUserIds
+      ]
     );
 
-    const onLeave = Number(leaveRows[0].on_leave);
+    // Existing member availability.
+
+    const onLeave = Number(
+      leaveRows[0]?.on_leave || 0
+    );
+
+    const leaderOnLeave =
+      Number(
+        leaveRows[0]?.leader_on_leave || 0
+      ) === 1;
 
     const availableMembers = Math.max(
       totalMembers - onLeave,
       0
     );
 
+    // Total production workers including Team Leader.
+
+    const totalWorkers =
+      productionUserIds.length;
+
+    const availableWorkers =
+      availableMembers +
+      (leaderOnLeave ? 0 : 1);
+
+    // Production counts.
+
     const receivedToday = Number(
-      prodRows[0].received_today
+      prodRows[0]?.received_today || 0
     );
 
     const completedToday = Number(
-      prodRows[0].completed_today
+      prodRows[0]?.completed_today || 0
     );
+
+    const leaderCompletedToday = Number(
+      prodRows[0]?.leader_completed_today || 0
+    );
+
+    const memberCompletedToday =
+      completedToday - leaderCompletedToday;
+
+    // Overall completion rate.
 
     const completionRate =
       receivedToday > 0
@@ -627,29 +793,63 @@ const getAvailabilityProductivity = async (req, res) => {
           )
         : 0;
 
+    // Average production for existing team members.
+
     const avgPerMember =
       availableMembers > 0
-        ? Math.round(completedToday / availableMembers)
+        ? Math.round(
+            memberCompletedToday / availableMembers
+          )
+        : 0;
+
+    // Average production including Team Leader.
+
+    const avgPerWorker =
+      availableWorkers > 0
+        ? Math.round(
+            completedToday / availableWorkers
+          )
         : 0;
 
     return res.status(200).json({
       success: true,
+
       productivity: {
+        // Existing response fields.
+
         totalMembers,
         availableMembers,
         onLeave,
         receivedToday,
         completedToday,
         completionRate,
-        averagePerAvailableMember: avgPerMember,
+
+        averagePerAvailableMember:
+          avgPerMember,
+
+        // Additional production information.
+
+        totalWorkers,
+        availableWorkers,
+        leaderOnLeave,
+        memberCompletedToday,
+        leaderCompletedToday,
+
+        averagePerAvailableWorker:
+          avgPerWorker,
       },
     });
+
   } catch (err) {
-    console.error("Availability Productivity Error:", err);
+    console.error(
+      "Availability Productivity Error:",
+      err
+    );
 
     return res.status(500).json({
       success: false,
-      message: "Failed to calculate availability productivity",
+      message:
+        "Failed to calculate availability productivity",
       error: err.message,
     });
   }
@@ -684,6 +884,8 @@ const getProjectDailySummary = async (req, res) => {
 
     // NEW: Start date for manual Team Lead counts.
     const MANUAL_COUNTS_FROM = "2026-11-18";
+
+    const AUTO_COUNTS_FROM = "2026-12-07";
 
     // Gets only projects directly assigned to this Team Lead.
     const [projects] = await db.query(
@@ -746,7 +948,7 @@ const getProjectDailySummary = async (req, res) => {
 
       JOIN role r
         ON r.role_id = u.role_id
-        AND r.code = 'indexer'
+        AND de.entry_type = 'personal'
 
       -- Get the Indexer reporting category.
       JOIN reporting_category rc
@@ -756,9 +958,21 @@ const getProjectDailySummary = async (req, res) => {
       -- Count only reviewed or reviewed-and-locked entries.
       JOIN entry_status es
         ON es.status_id = de.status_id
-        AND es.code IN ('reviewed', 'locked')
-        AND de.reviewed_at IS NOT NULL
-        AND de.reviewed_by IS NOT NULL
+
+        AND es.code IN (
+          'submitted',
+          'reviewed',
+          'locked'
+        )
+
+        AND (
+          de.production_date >= '${AUTO_COUNTS_FROM}'
+          OR (
+            es.code IN ('reviewed', 'locked')
+            AND de.reviewed_at IS NOT NULL
+            AND de.reviewed_by IS NOT NULL
+          )
+        )
 
       WHERE de.project_id = ?
         AND de.production_date >= ?
@@ -807,11 +1021,23 @@ const getProjectDailySummary = async (req, res) => {
 
       WHERE de.project_id = ?
         AND de.production_date >= ?
-        AND de.team_lead_category_id IS NOT NULL
-        AND r.code = 'indexer'
-        AND es.code IN ('reviewed', 'locked')
-        AND de.reviewed_at IS NOT NULL
-        AND de.reviewed_by IS NOT NULL
+       AND de.team_lead_category_id IS NOT NULL
+        AND de.entry_type = 'personal'
+
+        AND es.code IN (
+          'submitted',
+          'reviewed',
+          'locked'
+        )
+
+        AND (
+          de.production_date >= '${AUTO_COUNTS_FROM}'
+          OR (
+            es.code IN ('reviewed', 'locked')
+            AND de.reviewed_at IS NOT NULL
+            AND de.reviewed_by IS NOT NULL
+          )
+        )
 
       GROUP BY
         de.production_date,
@@ -889,7 +1115,7 @@ const getProjectDailySummary = async (req, res) => {
 
     JOIN role tlRole
       ON tlRole.role_id = tlUser.role_id
-      AND tlRole.code IN ('teamLead', 'team_lead', 'lead')
+      AND tl.entry_type = 'team'
 
     JOIN entry_status tlStatus
       ON tlStatus.status_id = tl.status_id
@@ -911,6 +1137,7 @@ const getProjectDailySummary = async (req, res) => {
 
       JOIN daily_entry tlEntry
         ON tlEntry.entry_id = mapping.entry_id
+        AND tlEntry.entry_type = 'team'
 
       JOIN daily_entry idx
         ON idx.project_id = tlEntry.project_id
@@ -923,7 +1150,7 @@ const getProjectDailySummary = async (req, res) => {
 
       JOIN role idxRole
         ON idxRole.role_id = idxUser.role_id
-        AND idxRole.code = 'indexer'
+        AND idx.entry_type = 'personal'
 
       JOIN entry_status idxStatus
         ON idxStatus.status_id = idx.status_id
@@ -982,7 +1209,7 @@ const getProjectDailySummary = async (req, res) => {
           indexerCategoryRows.find(
             (item) =>
               String(item.team_lead_category_id) ===
-                String(categoryId) &&
+              String(categoryId) &&
               item.production_date === productionDate
           );
 
@@ -1001,7 +1228,7 @@ const getProjectDailySummary = async (req, res) => {
         const directIndexer = directIndexerRows.find(
           (item) =>
             String(item.category_id) ===
-              String(categoryId) &&
+            String(categoryId) &&
             item.production_date === productionDate
         );
 
@@ -1015,12 +1242,17 @@ const getProjectDailySummary = async (req, res) => {
         const useManualCounts =
           productionDate >= MANUAL_COUNTS_FROM;
 
+        const useAutomaticCounts =
+          productionDate >= AUTO_COUNTS_FROM;
+
         // Documents Completed:
         // Use manually submitted Team Lead count from rollout date.
         // Use existing Indexer calculation for historical dates.
-        const completed = useManualCounts
-          ? Number(row.manualCompleted || 0)
-          : Number(row.completed || 0) +
+        const completed = useAutomaticCounts
+          ? Number(directIndexer?.completed || 0)
+          : useManualCounts
+            ? Number(row.manualCompleted || 0)
+            : Number(row.completed || 0) +
             Number(directIndexer?.completed || 0);
 
         // Extracted Documents:
@@ -1049,9 +1281,11 @@ const getProjectDailySummary = async (req, res) => {
         // Batches Processed:
         // Use manually submitted Team Lead count from rollout date.
         // Historical Indexer batch calculations remain unchanged.
-        const batchesProcessed = useManualCounts
-          ? Number(row.manualBatchesProcessed || 0)
-          : Number(row.batchesProcessed || 0) +
+        const batchesProcessed = useAutomaticCounts
+          ? Number(directIndexer?.batchesProcessed || 0)
+          : useManualCounts
+            ? Number(row.manualBatchesProcessed || 0)
+            : Number(row.batchesProcessed || 0) +
             Number(directIndexer?.batchesProcessed || 0);
 
         // Calculate same-day pending batches.
@@ -1087,7 +1321,12 @@ const getProjectDailySummary = async (req, res) => {
         );
 
         // Calculates pending work from today's newly received documents.
-        const pending = manualDocumentsPending;
+        const pending = useAutomaticCounts
+          ? Math.max(
+            0,
+            received - completed
+          )
+          : manualDocumentsPending;
 
         // Adds this project/date row to the dashboard response.
         summary.push({

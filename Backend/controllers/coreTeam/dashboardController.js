@@ -1,37 +1,53 @@
 
 const db = require("../../config/db");
+const AUTO_COUNTS_FROM = "2026-12-07";
 
 // 1. CORE TEAM DASHBOARD SUMMARY
 
 const getCoreTeamDashboard = async (req, res) => {
   try {
     const [productionRows] = await db.query(`
-      SELECT
-        COALESCE(SUM(de.docs_received), 0) AS totalReceived,
+  SELECT
 
-        COALESCE(
-          SUM(
-            CASE
-              WHEN r.code = 'indexer'
-                AND es.code IN ('reviewed', 'locked')
-              THEN de.docs_completed
-              ELSE 0
-            END
-          ),
-          0
-        ) AS totalCompleted
+    COALESCE(
+      SUM(
+        CASE
+          WHEN de.entry_type = 'team'
+          THEN de.docs_received
+          ELSE 0
+        END
+      ),
+      0
+    ) AS totalReceived,
 
-      FROM daily_entry de
+    COALESCE(
+      SUM(
+        CASE
+          WHEN de.entry_type = 'personal'
 
-      INNER JOIN users u
-        ON u.user_id = de.user_id
+            AND (
+              de.production_date >= '${AUTO_COUNTS_FROM}'
+              OR es.code IN ('reviewed', 'locked')
+            )
 
-      INNER JOIN role r
-        ON r.role_id = u.role_id
+          THEN de.docs_completed
+          ELSE 0
+        END
+      ),
+      0
+    ) AS totalCompleted
 
-      INNER JOIN entry_status es
-        ON es.status_id = de.status_id
-    `);
+  FROM daily_entry de
+
+  JOIN entry_status es
+    ON es.status_id = de.status_id
+
+  WHERE es.code IN (
+    'submitted',
+    'reviewed',
+    'locked'
+  )
+`);
 
     const totalReceived = Number(
       productionRows[0].totalReceived || 0
@@ -65,8 +81,8 @@ const getCoreTeamDashboard = async (req, res) => {
     const completionRate =
       totalReceived > 0
         ? Math.round(
-            (totalCompleted / totalReceived) * 100
-          )
+          (totalCompleted / totalReceived) * 100
+        )
         : 0;
 
     return res.status(200).json({
@@ -121,53 +137,65 @@ const getMonthlyProductionTrend = async (req, res) => {
     );
 
     const [trend] = await db.query(`
-      SELECT
-        DATE_FORMAT(
-          de.production_date,
-          '%Y-%m'
-        ) AS month_key,
+  SELECT
 
-        DATE_FORMAT(
-          de.production_date,
-          '%b %Y'
-        ) AS month_name,
+    DATE_FORMAT(
+      de.production_date,
+      '%Y-%m'
+    ) AS month_key,
 
-        COALESCE(
-          SUM(de.docs_received),
-          0
-        ) AS received,
+    DATE_FORMAT(
+      de.production_date,
+      '%b %Y'
+    ) AS month_name,
 
-        COALESCE(
-          SUM(
-            CASE
-              WHEN r.code = 'indexer'
-                AND es.code IN ('reviewed', 'locked')
-              THEN de.docs_completed
-              ELSE 0
-            END
-          ),
-          0
-        ) AS completed
+    COALESCE(
+      SUM(
+        CASE
+          WHEN de.entry_type = 'team'
+          THEN de.docs_received
+          ELSE 0
+        END
+      ),
+      0
+    ) AS received,
 
-      FROM daily_entry de
+    COALESCE(
+      SUM(
+        CASE
+          WHEN de.entry_type = 'personal'
 
-      INNER JOIN users u
-        ON u.user_id = de.user_id
+            AND (
+              de.production_date >= '${AUTO_COUNTS_FROM}'
+              OR es.code IN ('reviewed', 'locked')
+            )
 
-      INNER JOIN role r
-        ON r.role_id = u.role_id
+          THEN de.docs_completed
+          ELSE 0
+        END
+      ),
+      0
+    ) AS completed
 
-      INNER JOIN entry_status es
-        ON es.status_id = de.status_id
+  FROM daily_entry de
 
-      WHERE de.production_date IS NOT NULL
+  JOIN entry_status es
+    ON es.status_id = de.status_id
 
-      GROUP BY
-        DATE_FORMAT(de.production_date, '%Y-%m'),
-        DATE_FORMAT(de.production_date, '%b %Y')
+  WHERE de.production_date IS NOT NULL
 
-      ORDER BY month_key ASC
-    `);
+    AND es.code IN (
+      'submitted',
+      'reviewed',
+      'locked'
+    )
+
+  GROUP BY
+    DATE_FORMAT(de.production_date, '%Y-%m'),
+    DATE_FORMAT(de.production_date, '%b %Y')
+
+  ORDER BY month_key ASC
+`);
 
     console.log(
       "MONTHLY TREND DB RESULT:",
@@ -205,69 +233,78 @@ const getMonthlyProductionTrend = async (req, res) => {
 const getBacklogByProject = async (req, res) => {
   try {
     const [projects] = await db.query(`
-      SELECT
-        p.project_id AS id,
-        p.project_code,
-        p.project_name,
+  SELECT
 
-        COALESCE(
-          SUM(de.docs_received),
-          0
-        ) AS received,
+    p.project_id AS id,
+    p.project_code,
+    p.project_name,
 
-        COALESCE(
-          SUM(
-            CASE
-              WHEN r.code = 'indexer'
-                AND es.code IN ('reviewed', 'locked')
-              THEN de.docs_completed
-              ELSE 0
-            END
-          ),
-          0
-        ) AS completed,
+    COALESCE(
+      t.received,
+      0
+    ) AS received,
 
-        GREATEST(
-          COALESCE(SUM(de.docs_received), 0)
-          -
-          COALESCE(
-            SUM(
-              CASE
-                WHEN r.code = 'indexer'
-                  AND es.code IN ('reviewed', 'locked')
-                THEN de.docs_completed
-                ELSE 0
-              END
-            ),
-            0
-          ),
-          0
-        ) AS backlog
+    COALESCE(
+      t.completed,
+      0
+    ) AS completed,
 
-      FROM project p
+    GREATEST(
+      CAST(COALESCE(t.received, 0) AS SIGNED) -
+      CAST(COALESCE(t.completed, 0) AS SIGNED),
+      0
+    ) AS backlog
 
-      LEFT JOIN daily_entry de
-        ON de.project_id = p.project_id
+  FROM project p
 
-      LEFT JOIN users u
-        ON u.user_id = de.user_id
+  LEFT JOIN (
+    SELECT
 
-      LEFT JOIN role r
-        ON r.role_id = u.role_id
+      de.project_id,
 
-      LEFT JOIN entry_status es
-        ON es.status_id = de.status_id
+      SUM(
+        CASE
+          WHEN de.entry_type = 'team'
+          THEN de.docs_received
+          ELSE 0
+        END
+      ) AS received,
 
-      GROUP BY
-        p.project_id,
-        p.project_code,
-        p.project_name
+      SUM(
+        CASE
+          WHEN de.entry_type = 'personal'
 
-      ORDER BY
-        backlog DESC,
-        p.project_name ASC
-    `);
+            AND (
+              de.production_date >= '${AUTO_COUNTS_FROM}'
+              OR es.code IN ('reviewed', 'locked')
+            )
 
+          THEN de.docs_completed
+          ELSE 0
+        END
+      ) AS completed
+
+    FROM daily_entry de
+
+    JOIN entry_status es
+      ON es.status_id = de.status_id
+
+    WHERE es.code IN (
+      'submitted',
+      'reviewed',
+      'locked'
+    )
+
+    GROUP BY de.project_id
+
+  ) t
+
+    ON t.project_id = p.project_id
+
+  ORDER BY
+    backlog DESC,
+    p.project_name ASC
+`);
     const formattedProjects = projects.map(
       (project) => ({
         id: project.id,
@@ -406,8 +443,8 @@ const getGuideCompliance = async (req, res) => {
     const complianceRate =
       totalRequired > 0
         ? Math.round(
-            (acknowledged / totalRequired) * 100
-          )
+          (acknowledged / totalRequired) * 100
+        )
         : 100;
 
     return res.status(200).json({
@@ -460,6 +497,7 @@ const getMissingEntries = async (req, res) => {
 
           WHERE de.user_id = u.user_id
             AND de.production_date = CURDATE()
+            AND de.entry_type = 'personal'
         )
 
         AND NOT EXISTS (
@@ -504,7 +542,6 @@ const getMissingEntries = async (req, res) => {
 // From MANUAL_COUNTS_FROM, Documents Completed and
 // Batches Processed come from submitted Team Lead entries.
 // Extracted Documents is an independent Team Lead count.
-
 const getProjectDailySummary = async (req, res) => {
   try {
     const backlogWorkflowStartDate = "2026-10-05";
@@ -523,8 +560,7 @@ const getProjectDailySummary = async (req, res) => {
     const summary = [];
 
     for (const project of projects) {
-      // Only reviewed or reviewed-and-locked Indexer entries
-      // are displayed in category-level completed totals.
+      // Get reviewed Indexer category production.
 
       const [indexerCategoryRows] = await db.query(
         `
@@ -565,7 +601,7 @@ const getProjectDailySummary = async (req, res) => {
 
           JOIN role r
             ON r.role_id = u.role_id
-            AND r.code = 'indexer'
+            AND de.entry_type = 'personal'
 
           JOIN reporting_category rc
             ON rc.category_id = de.category_id
@@ -573,9 +609,20 @@ const getProjectDailySummary = async (req, res) => {
 
           JOIN entry_status es
             ON es.status_id = de.status_id
-            AND es.code IN ('reviewed', 'locked')
-            AND de.reviewed_at IS NOT NULL
-            AND de.reviewed_by IS NOT NULL
+            AND es.code IN (
+                  'submitted',
+                  'reviewed',
+                  'locked'
+                )
+
+                AND (
+                  de.production_date >= '${AUTO_COUNTS_FROM}'
+                  OR (
+                    es.code IN ('reviewed', 'locked')
+                    AND de.reviewed_at IS NOT NULL
+                    AND de.reviewed_by IS NOT NULL
+                  )
+                )
 
           WHERE de.project_id = ?
             AND de.production_date >= ?
@@ -599,7 +646,7 @@ const getProjectDailySummary = async (req, res) => {
         ]
       );
 
-      // Only include approved Indexer production.
+      // Get only approved Indexer completed counts.
 
       const [directIndexerRows] = await db.query(
         `
@@ -628,13 +675,24 @@ const getProjectDailySummary = async (req, res) => {
 
         JOIN role r
           ON r.role_id = u.role_id
-          AND r.code = 'indexer'
+          AND de.entry_type = 'personal'
 
         JOIN entry_status es
           ON es.status_id = de.status_id
-          AND es.code IN ('reviewed', 'locked')
-          AND de.reviewed_at IS NOT NULL
-          AND de.reviewed_by IS NOT NULL
+          AND es.code IN (
+                'submitted',
+                'reviewed',
+                'locked'
+              )
+
+              AND (
+                de.production_date >= '${AUTO_COUNTS_FROM}'
+                OR (
+                  es.code IN ('reviewed', 'locked')
+                  AND de.reviewed_at IS NOT NULL
+                  AND de.reviewed_by IS NOT NULL
+                )
+              )
 
         WHERE de.project_id = ?
           AND de.production_date >= ?
@@ -650,7 +708,7 @@ const getProjectDailySummary = async (req, res) => {
         ]
       );
 
-      // Team Lead entries and historical category mappings.
+      // Team Lead production and historical mapping.
 
       const [dailyRows] = await db.query(
         `
@@ -683,38 +741,13 @@ const getProjectDailySummary = async (req, res) => {
             0
           ) AS batchesPending,
 
-          COALESCE(
-            SUM(
-              CASE
-                WHEN tl.submitted_at IS NOT NULL
-                THEN tl.team_lead_docs_completed
-                ELSE 0
-              END
-            ),
-            0
-          ) AS manualCompleted,
+          COALESCE(SUM(CASE WHEN tl.submitted_at IS NOT NULL
+            THEN tl.team_lead_docs_completed ELSE 0 END), 0) AS manualCompleted,
+          COALESCE(SUM(CASE WHEN tl.submitted_at IS NOT NULL
+            THEN tl.extracted_documents ELSE 0 END), 0) AS extractedDocuments,
+          COALESCE(SUM(CASE WHEN tl.submitted_at IS NOT NULL
+            THEN tl.team_lead_batches_processed ELSE 0 END), 0) AS manualBatchesProcessed,
 
-          COALESCE(
-            SUM(
-              CASE
-                WHEN tl.submitted_at IS NOT NULL
-                THEN tl.extracted_documents
-                ELSE 0
-              END
-            ),
-            0
-          ) AS extractedDocuments,
-
-          COALESCE(
-            SUM(
-              CASE
-                WHEN tl.submitted_at IS NOT NULL
-                THEN tl.team_lead_batches_processed
-                ELSE 0
-              END
-            ),
-            0
-          ) AS manualBatchesProcessed,
 
           COALESCE(
             SUM(idxTotals.completed),
@@ -733,11 +766,7 @@ const getProjectDailySummary = async (req, res) => {
 
         JOIN role tlRole
           ON tlRole.role_id = tlUser.role_id
-          AND tlRole.code IN (
-            'teamLead',
-            'team_lead',
-            'lead'
-          )
+          AND tl.entry_type = 'team'
 
         JOIN entry_status tlStatus
           ON tlStatus.status_id = tl.status_id
@@ -769,6 +798,7 @@ const getProjectDailySummary = async (req, res) => {
 
           JOIN daily_entry tlEntry
             ON tlEntry.entry_id = mapping.entry_id
+            AND tlEntry.entry_type = 'team'
 
           JOIN daily_entry idx
             ON idx.project_id = tlEntry.project_id
@@ -776,7 +806,6 @@ const getProjectDailySummary = async (req, res) => {
               tlEntry.production_date
 
             AND idx.category_id = mapping.category_id
-
             AND idx.team_lead_category_id IS NULL
 
           JOIN users idxUser
@@ -784,7 +813,7 @@ const getProjectDailySummary = async (req, res) => {
 
           JOIN role idxRole
             ON idxRole.role_id = idxUser.role_id
-            AND idxRole.code = 'indexer'
+            AND idx.entry_type = 'personal'
 
           JOIN entry_status idxStatus
             ON idxStatus.status_id = idx.status_id
@@ -836,7 +865,7 @@ const getProjectDailySummary = async (req, res) => {
           indexerCategoryRows.find(
             (item) =>
               String(item.team_lead_category_id) ===
-                String(categoryId) &&
+              String(categoryId) &&
               item.production_date === productionDate
           );
 
@@ -853,42 +882,36 @@ const getProjectDailySummary = async (req, res) => {
           directIndexerRows.find(
             (item) =>
               String(item.category_id) ===
-                String(categoryId) &&
+              String(categoryId) &&
               item.production_date === productionDate
           );
 
-        const received = Number(
-          row.received || 0
-        );
-
-        // NEW: Use manual Team Lead counts for new dates.
-        // Preserve historical Indexer-based calculations.
+        const received = Number(row.received || 0);
 
         const useManualCounts =
           productionDate >= MANUAL_COUNTS_FROM;
 
-        // Documents Completed
+        const useAutomaticCounts =
+          productionDate >= AUTO_COUNTS_FROM;
 
-        const completed = useManualCounts
-          ? Number(row.manualCompleted || 0)
-          : Number(row.completed || 0) +
+        const completed = useAutomaticCounts
+          ? Number(directIndexer?.completed || 0)
+          : useManualCounts
+            ? Number(row.manualCompleted || 0)
+            : Number(row.completed || 0) +
             Number(directIndexer?.completed || 0);
-
-        // Extracted Documents
-
         const extractedDocuments = useManualCounts
-          ? Number(row.extractedDocuments || 0)
-          : 0;
+          ? Number(row.extractedDocuments || 0) : 0;
 
         const batchesReceived = Number(
           row.batchesReceived || 0
         );
 
-        // Batches Processed
-
-        const batchesProcessed = useManualCounts
-          ? Number(row.manualBatchesProcessed || 0)
-          : Number(row.batchesProcessed || 0) +
+        const batchesProcessed = useAutomaticCounts
+          ? Number(directIndexer?.batchesProcessed || 0)
+          : useManualCounts
+            ? Number(row.manualBatchesProcessed || 0)
+            : Number(row.batchesProcessed || 0) +
             Number(directIndexer?.batchesProcessed || 0);
 
         const carriedBacklog =
@@ -904,9 +927,14 @@ const getProjectDailySummary = async (req, res) => {
           0
         );
 
-        const pending = Number(
-          row.documentsPending ?? 0
-        );
+        const pending = useAutomaticCounts
+          ? Math.max(
+            0,
+            received - completed
+          )
+          : Number(
+            row.documentsPending ?? 0
+          );
 
         const pendingBatches = Number(
           row.batchesPending ?? 0

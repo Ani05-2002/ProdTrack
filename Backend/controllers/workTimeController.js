@@ -1,17 +1,36 @@
 
 const db = require("../config/db");
 
+const {
+    INDEXER_ROLE_SQL,
+    TEAM_LEAD_ROLE_SQL,
+} = require("../utils/roleSql");
+
+const TIMER_ROLES = new Set([
+    "indexer",
+    "lead",
+]);
+
+const TIMER_ROLE_SQL =
+    `(${INDEXER_ROLE_SQL} OR ${TEAM_LEAD_ROLE_SQL})`;
+
 // ======================================================
 // ROLE PERMISSIONS
 // ======================================================
 
 const BREAK_MANAGEMENT_ROLES = new Set([
-    "lead",
     "manager",
     "assistant_manager",
     "operations_manager",
     "hr",
     "admin",
+]);
+
+// Preserve Team Leader access to work reports.
+
+const WORK_REPORT_ROLES = new Set([
+    ...BREAK_MANAGEMENT_ROLES,
+    "lead",
 ]);
 
 const fail = (status, message) => {
@@ -120,7 +139,8 @@ const verifyBreakAccess = async (
     actor,
     targetUserId,
     executor,
-    lock = false
+    lock = false,
+    forReport = false
 ) => {
 
     console.log("BREAK ACCESS CHECK:", {
@@ -129,14 +149,16 @@ const verifyBreakAccess = async (
         loggedInRole: actor.role_code,
         targetUserId: targetUserId,
     });
-    if (
-        !BREAK_MANAGEMENT_ROLES.has(
-            actor.role_code
-        )
-    ) {
+    const allowedRoles = forReport
+        ? WORK_REPORT_ROLES
+        : BREAK_MANAGEMENT_ROLES;
+
+    if (!allowedRoles.has(actor.role_code)) {
         fail(
             403,
-            "You are not allowed to manage breaks."
+            forReport
+                ? "You are not allowed to access work reports."
+                : "You are not allowed to manage breaks."
         );
     }
 
@@ -172,19 +194,20 @@ END AS role_code
 
     const employee = users[0];
 
-    if (employee.role_code !== "indexer") {
+    if (!TIMER_ROLES.has(employee.role_code)) {
         fail(
             400,
-            "Break configuration is only available for Indexers."
+            "Work and breaks are only available for Indexers and Team Leaders."
         );
     }
-
-    // Team Leaders can manage their own Indexers only.
+    // Team Leaders can only view reports of their assigned Indexers.
 
     if (
         actor.role_code === "lead" &&
-        Number(employee.team_lead_id) !==
-        Number(actor.user_id)
+        (
+            employee.role_code !== "indexer" ||
+            Number(employee.team_lead_id) !== Number(actor.user_id)
+        )
     ) {
         fail(
             403,
@@ -610,7 +633,7 @@ const saveBulkBreakConfiguration = async (req, res) => {
         // Select active Indexers only.
 
         const filters = [
-            "LOWER(TRIM(r.code)) = 'indexer'",
+            TIMER_ROLE_SQL,
             "u.status = 'active'",
             "u.deleted_at IS NULL",
         ];
@@ -890,7 +913,7 @@ const getBulkBreakUsers = async (
     }
 
     const filters = [
-        "LOWER(TRIM(r.code)) = 'indexer'",
+        TIMER_ROLE_SQL,
         "u.status = 'active'",
         "u.deleted_at IS NULL",
     ];
@@ -1246,7 +1269,7 @@ const deactivateBulkBreaks = async (req, res) => {
 
         if (connection) {
 
-            await connection.rollback().catch(() => {});
+            await connection.rollback().catch(() => { });
         }
 
         return handleError(res, error);
@@ -1262,13 +1285,14 @@ const deactivateBulkBreaks = async (req, res) => {
 // ======================================================
 // INDEXER TIMER PERMISSION
 // ======================================================
-
-const requireIndexer = (actor) => {
-    if (actor.role_code !== "indexer") {
-        fail(403, "Work timer is only available for Indexers.");
+const requireTimerUser = (actor) => {
+    if (!TIMER_ROLES.has(actor.role_code)) {
+        fail(
+            403,
+            "Work timer is only available for Indexers and Team Leaders."
+        );
     }
 };
-
 // ======================================================
 // SERVER CLOCK AND IST WORK DATE
 // ======================================================
@@ -1610,7 +1634,7 @@ const withTimerTransaction = async (
             true
         );
 
-        requireIndexer(actor);
+        requireTimerUser(actor);
 
         const result = await action(
             connection,
@@ -2256,7 +2280,7 @@ const getManageableIndexers = async (req, res) => {
             LEFT JOIN shift_master sm
                 ON sm.shift_id = u.shift_id
 
-            WHERE LOWER(TRIM(r.code)) = 'indexer'
+            WHERE ${TIMER_ROLE_SQL}
 
                 AND u.status = 'active'
                 AND u.deleted_at IS NULL
@@ -2300,7 +2324,7 @@ const getDailyWorkReport = async (req, res) => {
         // Restrict report access to authorized roles.
 
         if (
-            !BREAK_MANAGEMENT_ROLES.has(
+            !WORK_REPORT_ROLES.has(
                 actor.role_code
             )
         ) {
@@ -2309,7 +2333,6 @@ const getDailyWorkReport = async (req, res) => {
                 "You are not allowed to access work reports."
             );
         }
-
         // ==============================================
         // VALIDATE REPORT DATE
         // ==============================================
@@ -2445,7 +2468,7 @@ const getDailyWorkReport = async (req, res) => {
                             WHEN active_slot = 1
 
                             AND UTC_TIMESTAMP(3)
-                                >= expected_end_at_utc
+                                > expected_end_at_utc
 
                             THEN 1
                             ELSE 0
@@ -2529,15 +2552,15 @@ const getDailyWorkReport = async (req, res) => {
             LEFT JOIN break_totals b
                 ON b.user_id = u.user_id
 
-            WHERE LOWER(TRIM(r.code)) = 'indexer'
+           WHERE ${TIMER_ROLE_SQL}
 
                 AND (
                     u.status = 'active'
                     OR w.totalSessions > 0
                 )
 
-                ${isTeamLead
-                ? "AND u.team_lead_id = ?"
+               ${isTeamLead
+                ? `AND ${INDEXER_ROLE_SQL} AND u.team_lead_id = ?`
                 : ""
             }
 
@@ -2605,8 +2628,10 @@ const getDailyWorkReport = async (req, res) => {
                 )
             );
 
-            // Determine recorded work status.
+            // Track exceeded breaks for the entire selected date.
+            const hasExceededBreak = exceededMicroseconds > 0;
 
+            // Determine recorded work status.
             let status = "NOT_STARTED";
 
             if (Number(record.isBreakExceeded)) {
@@ -2660,6 +2685,8 @@ const getDailyWorkReport = async (req, res) => {
 
                 exceededSeconds,
 
+                hasExceededBreak,
+
                 activeBreakName:
                     record.activeBreakName,
 
@@ -2673,7 +2700,7 @@ const getDailyWorkReport = async (req, res) => {
 
         const summary = {
 
-            totalIndexers: employees.length,
+            totalEmployees: employees.length,
 
             working: 0,
 
@@ -2694,6 +2721,13 @@ const getDailyWorkReport = async (req, res) => {
 
         employees.forEach((employee) => {
 
+            // Count employees who exceeded any break
+            // during the selected production date.
+            if (employee.hasExceededBreak) {
+                summary.breakExceeded++;
+            }
+
+            // Count the employee's current work activity.
             switch (employee.status) {
 
                 case "WORKING":
@@ -2701,11 +2735,8 @@ const getDailyWorkReport = async (req, res) => {
                     break;
 
                 case "ON_BREAK":
-                    summary.onBreak++;
-                    break;
-
                 case "BREAK_EXCEEDED":
-                    summary.breakExceeded++;
+                    summary.onBreak++;
                     break;
 
                 case "STOPPED":
@@ -2809,7 +2840,9 @@ const getEmployeeWorkHistory = async (req, res) => {
         const employee = await verifyBreakAccess(
             actor,
             userId,
-            connection
+            connection,
+            false,
+            true
         );
 
         // ==============================================

@@ -56,6 +56,16 @@ const roleOptions = [
   { label: "Admin", value: "4" },
 ];
 
+// Indexers and Team Leaders require an assigned shift.
+const requiresShift = (role) =>
+  ["indexer", "lead", "teamlead", "teamleader"].includes(
+    String(role || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[\s_-]+/g, "")
+  );
+
+
 // Converts a role ID into the text shown in the form.
 const getRoleLabelFromId = (roleId) => {
   const role = roleOptions.find(
@@ -202,7 +212,9 @@ function UserMasterPage({
 
   const breakTargetId =
     selectedUser &&
-      getRoleLabelFromId(selectedUser.role_id) === "Indexer"
+      requiresShift(
+        getRoleLabelFromId(selectedUser.role_id)
+      )
       ? selectedUser.id
       : null;
 
@@ -596,7 +608,7 @@ function UserMasterPage({
         />,
 
 
-        String(user.role || "").trim().toLowerCase() === "indexer"
+        requiresShift(user.role)
           ? user.shift_name || "Not assigned"
           : "—",
 
@@ -742,7 +754,7 @@ function UserMasterPage({
       },
 
 
-      // Shift selection is applicable only to Indexers.
+      // Shift selection is applicable to Indexers and Team Leaders.
 
       {
         name: "shift",
@@ -756,7 +768,7 @@ function UserMasterPage({
         required: true,
 
         visibleWhen: (values) =>
-          values.role === "Indexer",
+          requiresShift(values.role),
       },
 
       // Shows Team Lead only while adding a new user.
@@ -805,7 +817,7 @@ function UserMasterPage({
         fullWidth: true,
 
         visibleWhen: (values) =>
-          values.role === "Indexer" &&
+          requiresShift(values.role) &&
           values.status !== "Inactive",
       },
     ],
@@ -1054,10 +1066,10 @@ function UserMasterPage({
 
       let breakPayload;
 
-      // Breaks are applicable only to active Indexers.
+      // Breaks are applicable to active Indexers and Team Leaders.
 
       if (
-        values.role === "Indexer" &&
+        requiresShift(values.role) &&
         values.status !== "Inactive"
       ) {
 
@@ -1155,17 +1167,17 @@ function UserMasterPage({
         (shift) => shift.shift_name === values.shift
       );
 
-      // Shift selection is mandatory for Indexers.
+      // Shift selection is mandatory for Indexers and Team Leaders.
 
-      if (values.role === "Indexer" && !selectedShift) {
-        toast.error("Please select a valid Indexer shift.");
+      if (requiresShift(values.role) && !selectedShift) {
+        toast.error("Please select a valid shift.");
         return;
       }
 
-      // Non-Indexer employees do not require shifts.
+      // Other roles do not require shifts.
 
       const shiftId =
-        values.role === "Indexer"
+        requiresShift(values.role)
           ? Number(selectedShift.id)
           : null;
 

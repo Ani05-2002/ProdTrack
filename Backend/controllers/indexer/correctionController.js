@@ -5,34 +5,33 @@ const createCorrectionRequest = async (req, res) => {
   try {
     const userId = req.user.id;
     // Checks the current locked-entry rule before allowing a correction request.
-const [lockingRuleRows] = await db.query(
-  `
+    const [lockingRuleRows] = await db.query(
+      `
     SELECT setting_value
     FROM app_setting
     WHERE setting_key = 'locked_entry_rule'
     LIMIT 1
   `
-);
+    );
 
-// Uses correction-request mode as the fallback if the setting is missing.
-const lockedEntryRule =
-  lockingRuleRows[0]?.setting_value ||
-  "correction_request_required";
+    // Uses correction-request mode as the fallback if the setting is missing.
+    const lockedEntryRule =
+      lockingRuleRows[0]?.setting_value ||
+      "correction_request_required";
 
-// Blocks correction requests when locked entries are configured as read-only.
-if (lockedEntryRule === "read_only") {
-  return res.status(403).json({
-    success: false,
-    message:
-      "Locked entries are read-only. Correction requests are not allowed.",
-  });
-}
+    // Blocks correction requests when locked entries are configured as read-only.
+    if (lockedEntryRule === "read_only") {
+      return res.status(403).json({
+        success: false,
+        message:
+          "Locked entries are read-only. Correction requests are not allowed.",
+      });
+    }
 
     const {
       dailyEntryId,
       entryId,
       fieldName,
-      oldValue,
       newValue,
       reason,
     } = req.body;
@@ -57,24 +56,60 @@ if (lockedEntryRule === "read_only") {
       });
     }
 
+    // Only personal production fields can be corrected.
+    const allowedFields = [
+      "docs_completed",
+      "batches_processed",
+      "errors_flagged",
+    ];
+
+    if (!allowedFields.includes(fieldName)) {
+      return res.status(400).json({
+        success: false,
+        message: "This field cannot be corrected",
+      });
+    }
+
+    // Validate the corrected production count.
+    const correctedValue = Number(newValue);
+
+    if (
+      !["string", "number"].includes(typeof newValue) ||
+      !Number.isSafeInteger(correctedValue) ||
+      correctedValue < 0 ||
+      correctedValue > 4294967295
+    ) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "Corrected value must be a valid non-negative production count",
+      });
+    }
+
     // Only the owner can request changes to a locked entry.
     const [entries] = await db.query(
       `
-      SELECT
-        de.entry_id,
-        de.project_id,
-        de.production_date
-      FROM daily_entry de
+  SELECT
+    de.entry_id,
+    de.project_id,
+    de.production_date,
+    de.entry_type,
+    de.docs_completed,
+    de.batches_processed,
+    de.errors_flagged
 
-      JOIN entry_status es
-        ON es.status_id = de.status_id
+  FROM daily_entry de
 
-      WHERE de.entry_id = ?
-        AND de.user_id = ?
-        AND es.code = 'locked'
+  JOIN entry_status es
+    ON es.status_id = de.status_id
 
-      LIMIT 1
-      `,
+  WHERE de.entry_id = ?
+    AND de.user_id = ?
+    AND de.entry_type = 'personal'
+    AND es.code = 'locked'
+
+  LIMIT 1
+  `,
       [selectedEntryId, userId]
     );
 
@@ -158,8 +193,8 @@ if (lockedEntryRule === "read_only") {
         selectedEntry.project_id,
         selectedEntry.production_date,
         fieldName,
-        oldValue ?? null,
-        String(newValue).trim(),
+        String(selectedEntry[fieldName] ?? 0),
+        String(correctedValue),
         String(reason).trim(),
         userId,
         statuses[0].status_id,
@@ -198,6 +233,7 @@ const getMyCorrectionRequests = async (req, res) => {
         cr.request_id AS id,
         cr.request_id,
         cr.entry_id,
+        de.entry_type,
 
         DATE_FORMAT(
           cr.production_date,
@@ -226,6 +262,9 @@ const getMyCorrectionRequests = async (req, res) => {
 
       JOIN project p
         ON p.project_id = cr.project_id
+
+      LEFT JOIN daily_entry de
+        ON de.entry_id = cr.entry_id
 
       WHERE cr.requested_by = ?
 
@@ -267,33 +306,34 @@ const getLockedEntries = async (req, res) => {
   try {
     const userId = req.user.id;
     // Checks whether locked entries may be used for correction requests.
-const [lockingRuleRows] = await db.query(
-  `
+    const [lockingRuleRows] = await db.query(
+      `
     SELECT setting_value
     FROM app_setting
     WHERE setting_key = 'locked_entry_rule'
     LIMIT 1
   `
-);
+    );
 
-// Uses correction-request mode as the fallback if the setting is missing.
-const lockedEntryRule =
-  lockingRuleRows[0]?.setting_value ||
-  "correction_request_required";
+    // Uses correction-request mode as the fallback if the setting is missing.
+    const lockedEntryRule =
+      lockingRuleRows[0]?.setting_value ||
+      "correction_request_required";
 
-// Returns no selectable locked entries when they are configured as read-only.
-if (lockedEntryRule === "read_only") {
-  return res.status(200).json({
-    success: true,
-    count: 0,
-    entries: [],
-  });
-}
+    // Returns no selectable locked entries when they are configured as read-only.
+    if (lockedEntryRule === "read_only") {
+      return res.status(200).json({
+        success: true,
+        count: 0,
+        entries: [],
+      });
+    }
 
     const [entries] = await db.query(
       `
-      SELECT
+     SELECT
         de.entry_id,
+        de.entry_type,
         p.project_id,
         p.project_name,
         DATE_FORMAT(de.production_date, '%Y-%m-%d') AS production_date
@@ -307,7 +347,8 @@ if (lockedEntryRule === "read_only") {
         ON p.project_id = de.project_id
 
       WHERE de.user_id = ?
-        AND es.code    = 'locked'
+        AND de.entry_type = 'personal'
+        AND es.code = 'locked'
 
       ORDER BY de.production_date DESC, de.entry_id DESC
       `,

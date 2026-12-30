@@ -2,23 +2,24 @@ const db = require("../../config/db");
 
 const {
   INDEXER_ROLE_SQL,
+  TEAM_LEAD_ROLE_SQL,
 } = require("../../utils/roleSql");
 // ============================================================
 // IST DATE HELPERS
 // ============================================================
 
 const getTodayIST = () => {
-    return new Date(
-        Date.now() + 330 * 60000
-    ).toISOString().slice(0, 10);
+  return new Date(
+    Date.now() + 330 * 60000
+  ).toISOString().slice(0, 10);
 };
 
 const getPreviousDate = (date, days) => {
-    const result = new Date(`${date}T00:00:00Z`);
+  const result = new Date(`${date}T00:00:00Z`);
 
-    result.setUTCDate(result.getUTCDate() - days);
+  result.setUTCDate(result.getUTCDate() - days);
 
-    return result.toISOString().slice(0, 10);
+  return result.toISOString().slice(0, 10);
 };
 
 // ============================================================
@@ -26,46 +27,46 @@ const getPreviousDate = (date, days) => {
 // ============================================================
 
 const createAttendanceSummary = () => ({
-    present: 0,
-    absent: 0,
-    leave: 0,
-    halfDay: 0,
-    training: 0,
-    notMarked: 0,
-    other: 0,
+  present: 0,
+  absent: 0,
+  leave: 0,
+  halfDay: 0,
+  training: 0,
+  notMarked: 0,
+  other: 0,
 });
 
 const getAttendanceCategory = (row) => {
-    if (!row || !row.status_code) {
-        return "notMarked";
-    }
+  if (!row || !row.status_code) {
+    return "notMarked";
+  }
 
-    const code = String(row.status_code)
-        .trim()
-        .toLowerCase()
-        .replace(/[\s_-]+/g, "");
+  const code = String(row.status_code)
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "");
 
-    if (code === "halfday" || code === "halfdayleave") {
-        return "halfDay";
-    }
+  if (code === "halfday" || code === "halfdayleave") {
+    return "halfDay";
+  }
 
-    if (code === "present") {
-        return "present";
-    }
+  if (code === "present") {
+    return "present";
+  }
 
-    if (code === "absent") {
-        return "absent";
-    }
+  if (code === "absent") {
+    return "absent";
+  }
 
-    if (Number(row.is_leave) === 1) {
-        return "leave";
-    }
+  if (Number(row.is_leave) === 1) {
+    return "leave";
+  }
 
-    if (code === "training") {
-        return "training";
-    }
+  if (code === "training") {
+    return "training";
+  }
 
-    return "other";
+  return "other";
 };
 
 // ============================================================
@@ -73,19 +74,19 @@ const getAttendanceCategory = (row) => {
 // ============================================================
 
 const getHRDashboard = async (req, res) => {
-    try {
-        const today = getTodayIST();
+  try {
+    const today = getTodayIST();
 
-        const weekStart = getPreviousDate(today, 6);
+    const weekStart = getPreviousDate(today, 6);
 
-        // Include all employee roles in HR attendance statistics.
-        const attendanceRoleCondition = "1 = 1";
+    // Include all employee roles in HR attendance statistics.
+    const attendanceRoleCondition = "1 = 1";
 
-        // ========================================================
-        // 1. FETCH ACTIVE EMPLOYEES
-        // ========================================================
+    // ========================================================
+    // 1. FETCH ACTIVE EMPLOYEES
+    // ========================================================
 
-        const [employees] = await db.query(`
+    const [employees] = await db.query(`
       SELECT
         u.user_id,
         u.emp_code AS employee_id,
@@ -118,39 +119,39 @@ const getHRDashboard = async (req, res) => {
       ORDER BY u.full_name ASC
     `);
 
-        const totalEmployees = employees.length;
+    const totalEmployees = employees.length;
 
-        const attendanceEmployees = employees.filter(
-            (employee) =>
-                Number(employee.attendance_eligible) === 1
-        );
+    const attendanceEmployees = employees.filter(
+      (employee) =>
+        Number(employee.attendance_eligible) === 1
+    );
 
-        // ========================================================
-        // 2. WORKFORCE OVERVIEW
-        // ========================================================
+    // ========================================================
+    // 2. WORKFORCE OVERVIEW
+    // ========================================================
 
-        const workforceMap = {};
+    const workforceMap = {};
 
-        employees.forEach((employee) => {
-            const role = employee.role_name || "Other";
+    employees.forEach((employee) => {
+      const role = employee.role_name || "Other";
 
-            workforceMap[role] =
-                (workforceMap[role] || 0) + 1;
-        });
+      workforceMap[role] =
+        (workforceMap[role] || 0) + 1;
+    });
 
-        const workforce = Object.entries(workforceMap).map(
-            ([role, count]) => ({
-                role,
-                count,
-            })
-        );
+    const workforce = Object.entries(workforceMap).map(
+      ([role, count]) => ({
+        role,
+        count,
+      })
+    );
 
-        // ========================================================
-        // 3. FETCH LAST SEVEN DAYS ATTENDANCE
-        // ========================================================
+    // ========================================================
+    // 3. FETCH LAST SEVEN DAYS ATTENDANCE
+    // ========================================================
 
-        const [attendanceRows] = await db.query(
-            `
+    const [attendanceRows] = await db.query(
+      `
       SELECT
         a.user_id,
 
@@ -182,93 +183,93 @@ const getHRDashboard = async (req, res) => {
 
       ORDER BY a.att_date ASC
       `,
-            [weekStart, today]
+      [weekStart, today]
+    );
+
+    // ========================================================
+    // 4. TODAY'S ATTENDANCE
+    // ========================================================
+
+    const todayAttendanceMap = new Map();
+
+    attendanceRows.forEach((row) => {
+      if (row.attendance_date === today) {
+        todayAttendanceMap.set(
+          Number(row.user_id),
+          row
+        );
+      }
+    });
+
+    const attendanceSummary =
+      createAttendanceSummary();
+
+    const todayAttendance = attendanceEmployees.map(
+      (employee) => {
+        const record = todayAttendanceMap.get(
+          Number(employee.user_id)
         );
 
-        // ========================================================
-        // 4. TODAY'S ATTENDANCE
-        // ========================================================
+        const category =
+          getAttendanceCategory(record);
 
-        const todayAttendanceMap = new Map();
+        attendanceSummary[category]++;
 
-        attendanceRows.forEach((row) => {
-            if (row.attendance_date === today) {
-                todayAttendanceMap.set(
-                    Number(row.user_id),
-                    row
-                );
-            }
-        });
+        return {
+          ...employee,
 
-        const attendanceSummary =
-            createAttendanceSummary();
+          attendance_status:
+            record?.status_name || "Not marked",
 
-        const todayAttendance = attendanceEmployees.map(
-            (employee) => {
-                const record = todayAttendanceMap.get(
-                    Number(employee.user_id)
-                );
+          attendance_category: category,
 
-                const category =
-                    getAttendanceCategory(record);
+          attendance_hours:
+            Number(record?.hours || 0),
+        };
+      }
+    );
 
-                attendanceSummary[category]++;
+    // ========================================================
+    // 5. WEEKLY ATTENDANCE TREND
+    // ========================================================
 
-                return {
-                    ...employee,
+    const weeklyMap = new Map();
 
-                    attendance_status:
-                        record?.status_name || "Not marked",
+    for (let i = 6; i >= 0; i--) {
+      const date = getPreviousDate(today, i);
 
-                    attendance_category: category,
+      weeklyMap.set(date, {
+        date,
+        ...createAttendanceSummary(),
+      });
+    }
 
-                    attendance_hours:
-                        Number(record?.hours || 0),
-                };
-            }
-        );
+    attendanceRows.forEach((row) => {
+      const day = weeklyMap.get(
+        row.attendance_date
+      );
 
-        // ========================================================
-        // 5. WEEKLY ATTENDANCE TREND
-        // ========================================================
+      if (day) {
+        const category =
+          getAttendanceCategory(row);
 
-        const weeklyMap = new Map();
+        day[category]++;
+      }
+    });
 
-        for (let i = 6; i >= 0; i--) {
-            const date = getPreviousDate(today, i);
+    // Include unmarked employees for today.
+    weeklyMap.get(today).notMarked =
+      attendanceSummary.notMarked;
 
-            weeklyMap.set(date, {
-                date,
-                ...createAttendanceSummary(),
-            });
-        }
+    const weeklyAttendance = [
+      ...weeklyMap.values(),
+    ];
 
-        attendanceRows.forEach((row) => {
-            const day = weeklyMap.get(
-                row.attendance_date
-            );
+    // ========================================================
+    // 6. PENDING LEAVE REQUESTS
+    // ========================================================
 
-            if (day) {
-                const category =
-                    getAttendanceCategory(row);
-
-                day[category]++;
-            }
-        });
-
-        // Include unmarked employees for today.
-        weeklyMap.get(today).notMarked =
-            attendanceSummary.notMarked;
-
-        const weeklyAttendance = [
-            ...weeklyMap.values(),
-        ];
-
-        // ========================================================
-        // 6. PENDING LEAVE REQUESTS
-        // ========================================================
-
-        const [leaveCountRows] = await db.query(`
+    const [leaveCountRows] = await db.query(`
       SELECT COUNT(*) AS total
 
       FROM leave_request lr
@@ -282,14 +283,17 @@ const getHRDashboard = async (req, res) => {
       WHERE lr.status = 'PENDING'
         AND u.status = 'active'
         AND u.deleted_at IS NULL
-        AND ${attendanceRoleCondition}
+        AND (
+            ${INDEXER_ROLE_SQL}
+            OR ${TEAM_LEAD_ROLE_SQL}
+    )
     `);
 
-        const pendingLeaveCount = Number(
-            leaveCountRows[0].total || 0
-        );
+    const pendingLeaveCount = Number(
+      leaveCountRows[0].total || 0
+    );
 
-        const [pendingLeaveRequests] = await db.query(`
+    const [pendingLeaveRequests] = await db.query(`
       SELECT
         lr.leave_request_id AS id,
         u.full_name AS employee_name,
@@ -320,7 +324,10 @@ const getHRDashboard = async (req, res) => {
       WHERE lr.status = 'PENDING'
         AND u.status = 'active'
         AND u.deleted_at IS NULL
-        AND ${attendanceRoleCondition}
+        AND (
+            ${INDEXER_ROLE_SQL}
+            OR ${TEAM_LEAD_ROLE_SQL}
+    )
 
       ORDER BY
         lr.created_at DESC,
@@ -329,12 +336,12 @@ const getHRDashboard = async (req, res) => {
       LIMIT 5
     `);
 
-        // ========================================================
-        // 7. INDEXER WORKING HOURS AND LATE STARTS
-        // ========================================================
+    // ========================================================
+    // 7. INDEXER WORKING HOURS AND LATE STARTS
+    // ========================================================
 
-        const [workRows] = await db.query(
-            `
+    const [workRows] = await db.query(
+      `
       SELECT
         u.user_id,
 
@@ -424,66 +431,73 @@ const getHRDashboard = async (req, res) => {
         GROUP BY user_id
       ) b ON b.user_id = u.user_id
 
-      WHERE u.status = 'active'
-        AND u.deleted_at IS NULL
-        AND ${INDEXER_ROLE_SQL}
+     WHERE u.status = 'active'
+  AND u.deleted_at IS NULL
+  AND (
+      ${INDEXER_ROLE_SQL}
+      OR ${TEAM_LEAD_ROLE_SQL}
+  )
       `,
-            [today, today, today]
+      [today, today, today]
+    );
+
+    const workMap = new Map();
+
+    workRows.forEach((row) => {
+      workMap.set(Number(row.user_id), row);
+    });
+
+    const lateStarts = workRows.filter(
+      (row) => Number(row.is_late) === 1
+    ).length;
+
+    const totalWorkingHours = workRows.reduce(
+      (total, row) =>
+        total + Number(row.working_hours || 0),
+      0
+    );
+
+    const averageWorkingHours =
+      workRows.length > 0
+        ? Number(
+          (
+            totalWorkingHours / workRows.length
+          ).toFixed(2)
+        )
+        : 0;
+
+    const attendanceDetails = todayAttendance.map(
+      (employee) => {
+        const work = workMap.get(
+          Number(employee.user_id)
         );
 
-        const workMap = new Map();
+        return {
+          ...employee,
 
-        workRows.forEach((row) => {
-            workMap.set(Number(row.user_id), row);
-        });
+          work_start_time:
+            work?.work_start_time || null,
 
-        const lateStarts = workRows.filter(
-            (row) => Number(row.is_late) === 1
-        ).length;
+          working_hours: work
+            ? Number(work.working_hours)
+            : null,
 
-        const totalWorkingHours = workRows.reduce(
-            (total, row) =>
-                total + Number(row.working_hours || 0),
-            0
-        );
+          is_late: work
+            ? Number(work.is_late) === 1
+            : null,
+        };
+      }
+    );
 
-        const averageWorkingHours =
-            workRows.length > 0
-                ? Number(
-                    (
-                        totalWorkingHours / workRows.length
-                    ).toFixed(2)
-                )
-                : 0;
+    // ========================================================
+    // 8. RECRUITMENT OVERVIEW
+    // ========================================================
 
-        const attendanceDetails = todayAttendance.map(
-            (employee) => {
-                const work = workMap.get(
-                    Number(employee.user_id)
-                );
+    let recruitment = null;
 
-                return {
-                    ...employee,
+    if (req.user.role === "hr") {
 
-                    work_start_time:
-                        work?.work_start_time || null,
-
-                    working_hours: work
-                        ? Number(work.working_hours)
-                        : null,
-
-                    is_late: work
-                        ? Number(work.is_late) === 1
-                        : null,
-                };
-            }
-        );
-
-        // ========================================================
-        // 8. RECRUITMENT OVERVIEW
-        // ========================================================
-
-        const [formRows] = await db.query(`
+      const [formRows] = await db.query(`
       SELECT
         COUNT(*) AS total_forms,
 
@@ -495,7 +509,7 @@ const getHRDashboard = async (req, res) => {
       FROM recruitment_form
     `);
 
-        const [applicationRows] = await db.query(`
+      const [applicationRows] = await db.query(`
       SELECT
         COUNT(*) AS total_applications,
 
@@ -522,98 +536,99 @@ const getHRDashboard = async (req, res) => {
       FROM recruitment_application
     `);
 
-        const recruitment = {
-            totalForms:
-                Number(formRows[0].total_forms || 0),
+      recruitment = {
+        totalForms:
+          Number(formRows[0].total_forms || 0),
 
-            activeForms:
-                Number(formRows[0].active_forms || 0),
+        activeForms:
+          Number(formRows[0].active_forms || 0),
 
-            totalApplications:
-                Number(
-                    applicationRows[0].total_applications || 0
-                ),
+        totalApplications:
+          Number(
+            applicationRows[0].total_applications || 0
+          ),
 
-            newApplications:
-                Number(
-                    applicationRows[0].new_applications || 0
-                ),
+        newApplications:
+          Number(
+            applicationRows[0].new_applications || 0
+          ),
 
-            reviewedApplications:
-                Number(
-                    applicationRows[0].reviewed_applications || 0
-                ),
+        reviewedApplications:
+          Number(
+            applicationRows[0].reviewed_applications || 0
+          ),
 
-            shortlisted:
-                Number(applicationRows[0].shortlisted || 0),
+        shortlisted:
+          Number(applicationRows[0].shortlisted || 0),
 
-            selected:
-                Number(applicationRows[0].selected || 0),
-        };
-
-        // ========================================================
-        // 9. RETURN DASHBOARD DATA
-        // ========================================================
-
-        return res.status(200).json({
-            success: true,
-
-            date: today,
-
-            summary: {
-                totalEmployees,
-
-                attendanceEligibleEmployees:
-                    attendanceEmployees.length,
-
-                presentToday:
-                    attendanceSummary.present,
-
-                absentToday:
-                    attendanceSummary.absent,
-
-                onLeaveToday:
-                    attendanceSummary.leave,
-
-                halfDayToday:
-                    attendanceSummary.halfDay,
-
-                trainingToday:
-                    attendanceSummary.training,
-
-                notMarkedToday:
-                    attendanceSummary.notMarked,
-
-                pendingLeaveRequests:
-                    pendingLeaveCount,
-
-                lateStarts,
-
-                averageWorkingHours,
-            },
-
-            attendanceSummary,
-
-            weeklyAttendance,
-
-            workforce,
-
-            pendingLeaveRequests,
-
-            attendanceDetails,
-
-            recruitment,
-        });
-
-    } catch (error) {
-        console.error("HR Dashboard Error:", error);
-
-        return res.status(500).json({
-            success: false,
-            message:
-                "Unable to load the HR dashboard. Please try again.",
-        });
+        selected:
+          Number(applicationRows[0].selected || 0),
+      };
     }
+
+    // ========================================================
+    // 9. RETURN DASHBOARD DATA
+    // ========================================================
+
+    return res.status(200).json({
+      success: true,
+
+      date: today,
+
+      summary: {
+        totalEmployees,
+
+        attendanceEligibleEmployees:
+          attendanceEmployees.length,
+
+        presentToday:
+          attendanceSummary.present,
+
+        absentToday:
+          attendanceSummary.absent,
+
+        onLeaveToday:
+          attendanceSummary.leave,
+
+        halfDayToday:
+          attendanceSummary.halfDay,
+
+        trainingToday:
+          attendanceSummary.training,
+
+        notMarkedToday:
+          attendanceSummary.notMarked,
+
+        pendingLeaveRequests:
+          pendingLeaveCount,
+
+        lateStarts,
+
+        averageWorkingHours,
+      },
+
+      attendanceSummary,
+
+      weeklyAttendance,
+
+      workforce,
+
+      pendingLeaveRequests,
+
+      attendanceDetails,
+
+      recruitment,
+    });
+
+  } catch (error) {
+    console.error("HR Dashboard Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message:
+        "Unable to load the HR dashboard. Please try again.",
+    });
+  }
 };
 
 // ============================================================
@@ -621,5 +636,5 @@ const getHRDashboard = async (req, res) => {
 // ============================================================
 
 module.exports = {
-    getHRDashboard,
+  getHRDashboard,
 };

@@ -24,7 +24,11 @@ import CancelRoundedIcon from "@mui/icons-material/CancelRounded";
 // NOTIFICATIONS PAGE
 // =========================================================
 
-export default function Notifications({ user }) {
+export default function Notifications({
+  user,
+  roleKey,
+  onNavigate,
+}) {
 
   const toast = useToast();
   const [notifications, setNotifications] = useState([]);
@@ -55,6 +59,37 @@ export default function Notifications({ user }) {
           const type = String(
             notification.type || ""
           ).toLowerCase();
+
+          // Identify the destination for entry submission notifications.
+          let targetPage = null;
+
+          if (type === "entry_submission_confirmation") {
+
+            // Indexer's own daily entry.
+            if (
+              roleKey === "indexer" &&
+              notification.link_hash === "#daily-entry"
+            ) {
+              targetPage = "daily-entry";
+            }
+
+            // Team Leader's personal and team entries.
+            else if (roleKey === "teamLead") {
+
+              if (
+                notification.link_hash === "#my-daily-entry"
+              ) {
+                targetPage = "my-daily-entry";
+              }
+
+              else if (
+                notification.link_hash === "#daily-entry" &&
+                notification.title === "Team daily entry submitted"
+              ) {
+                targetPage = "daily-entry";
+              }
+            }
+          }
 
 
           // Default notification icon and color.
@@ -154,6 +189,9 @@ export default function Notifications({ user }) {
             message: notification.message,
             time,
             isRead: true,
+
+            // Destination for clickable notifications.
+            targetPage,
           };
         });
 
@@ -168,37 +206,48 @@ export default function Notifications({ user }) {
     };
 
     loadNotifications();
-  }, [toast]);
+  }, [toast, roleKey]);
 
   const handleNotificationClick = async (
     notificationId,
-    isRead
+    isRead,
+    targetPage
   ) => {
-    if (isRead) return;
 
-    try {
-      await apiRequest(
-        `/notifications/${notificationId}/read`,
-        {
-          method: "PATCH",
-        }
-      );
+    // Preserve the existing mark-as-read functionality.
+    if (!isRead) {
+      try {
+        await apiRequest(
+          `/notifications/${notificationId}/read`,
+          {
+            method: "PATCH",
+          }
+        );
 
-      setNotifications((currentNotifications) =>
-        currentNotifications.map((notification) =>
-          notification.id === notificationId
-            ? {
-              ...notification,
-              isRead: true,
-            }
-            : notification
-        )
-      );
-      window.dispatchEvent(
-        new Event("prodtrack-notifications-updated")
-      );
-    } catch (error) {
-      toast.error(error.message);
+        setNotifications((currentNotifications) =>
+          currentNotifications.map((notification) =>
+            notification.id === notificationId
+              ? {
+                ...notification,
+                isRead: true,
+              }
+              : notification
+          )
+        );
+
+        window.dispatchEvent(
+          new Event("prodtrack-notifications-updated")
+        );
+
+      } catch (error) {
+        toast.error(error.message);
+        return;
+      }
+    }
+
+    // Navigate even when the notification is already read.
+    if (targetPage) {
+      onNavigate?.(targetPage);
     }
   };
 
@@ -268,15 +317,45 @@ export default function Notifications({ user }) {
                 message,
                 time,
                 isRead,
+                targetPage,
               },
               index
             ) => (
               <Box
                 key={id}
+
                 onClick={() =>
-                  handleNotificationClick(id, isRead)
+                  handleNotificationClick(
+                    id,
+                    isRead,
+                    targetPage
+                  )
                 }
+
+                role={targetPage ? "button" : undefined}
+
+                tabIndex={targetPage ? 0 : undefined}
+
+                onKeyDown={(event) => {
+                  if (
+                    targetPage &&
+                    (
+                      event.key === "Enter" ||
+                      event.key === " "
+                    )
+                  ) {
+                    event.preventDefault();
+
+                    handleNotificationClick(
+                      id,
+                      isRead,
+                      targetPage
+                    );
+                  }
+                }}
+
                 sx={{
+                  cursor: targetPage ? "pointer" : "default",
                   minHeight: 68,
                   px: {
                     xs: 1.5,

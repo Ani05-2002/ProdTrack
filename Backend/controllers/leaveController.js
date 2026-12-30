@@ -1,5 +1,11 @@
 const db = require("../config/db");
 
+const {
+  ROLE_CODE_SQL,
+  ADMIN_ROLE_SQL,
+  CORE_TEAM_ROLE_SQL,
+} = require("../utils/roleSql");
+
 const validDate = (value) =>
   typeof value === "string" &&
   /^\d{4}-\d{2}-\d{2}$/.test(value) &&
@@ -86,17 +92,45 @@ const createLeaveRequest = async (req, res) => {
     // Find the employee submitting the leave request.
     const [users] = await connection.query(
       `
-  SELECT
-    full_name
-  FROM users
-  WHERE user_id = ?
-    AND status = 'active'
-  LIMIT 1
-  `,
+        SELECT
+          full_name
+        FROM users
+        WHERE user_id = ?
+          AND status = 'active'
+        LIMIT 1
+        FOR UPDATE
+        `,
       [userId]
     );
     if (users.length === 0) {
       reject(404, "User not found");
+    }
+
+    // Prevent overlapping pending or approved leave requests.
+
+    const [existingLeaves] = await connection.query(
+      `
+  SELECT leave_request_id, status
+  FROM leave_request
+  WHERE user_id = ?
+    AND status IN ('PENDING', 'APPROVED')
+    AND start_date <= ?
+    AND end_date >= ?
+  LIMIT 1
+  FOR UPDATE
+  `,
+      [
+        userId,
+        endDate,
+        startDate,
+      ]
+    );
+
+    if (existingLeaves.length > 0) {
+      reject(
+        409,
+        "You already have an approved or pending leave request for the selected dates."
+      );
     }
 
     // Save request as pending
@@ -122,42 +156,48 @@ const createLeaveRequest = async (req, res) => {
       ]
     );
 
-    // Find all active HR users who should receive leave requests.
-    const [hrUsers] = await connection.query(
+    // Find all active users authorized to review leave.
+    const [reviewers] = await connection.query(
       `
-  SELECT u.user_id
-  FROM users u
-  JOIN role r ON r.role_id = u.role_id
-  WHERE r.code = 'hr'
-    AND u.status = 'active'
-  `
+        SELECT u.user_id
+        FROM users u
+        JOIN role r ON r.role_id = u.role_id
+        WHERE u.status = 'active'
+          AND u.deleted_at IS NULL
+          AND (
+              ${ROLE_CODE_SQL} = 'hr'
+              OR ${ADMIN_ROLE_SQL}
+              OR ${CORE_TEAM_ROLE_SQL}
+          )
+        `
     );
 
-    // Notify every active HR user about the new leave request.
-    // Send a new leave request notification to every active HR user.
-    for (const hrUser of hrUsers) {
+    // Send leave request notifications to all authorized reviewers.
+    for (const reviewer of reviewers) {
       await connection.query(
         `
-    INSERT INTO notification
-    (
-      user_id,
-      type_id,
-      title,
-      body,
-      is_read
-    )
-    VALUES (
-      ?,
-      (SELECT type_id
-       FROM notification_type
-       WHERE code = 'leave_request'),
-      ?,
-      ?,
-      0
-    )
-    `,
+            INSERT INTO notification
+            (
+                user_id,
+                type_id,
+                title,
+                body,
+                is_read
+            )
+            VALUES (
+                ?,
+                (
+                    SELECT type_id
+                    FROM notification_type
+                    WHERE code = 'leave_request'
+                ),
+                ?,
+                ?,
+                0
+            )
+            `,
         [
-          hrUser.user_id,
+          reviewer.user_id,
           "New leave request",
           `${users[0].full_name} submitted leave request #${result.insertId} for ${startDate} to ${endDate}.`,
         ]

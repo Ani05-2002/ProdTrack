@@ -7,6 +7,7 @@ import {
 import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
 import apiRequest from "../../lib/api.js";
 import CorePageShell from "../../components/CorePageShell.jsx";
+import HRAttendance from "./Attendance.jsx";
 
 const STATUSES = [
   ["present", "Present", "#16a34a"],
@@ -24,8 +25,8 @@ const displayAttendance = (summary = {}) => ({
 });
 const formatDate = (value) => value
   ? new Date(`${value}T00:00:00Z`).toLocaleDateString("en-IN", {
-      day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
-    }) : "—";
+    day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
+  }) : "—";
 const panelStyle = {
   p: 2, minWidth: 0, borderRadius: 2, border: "1px solid #fff",
   bgcolor: "rgba(255,255,255,.58)", boxShadow: "0 4px 14px rgba(16,35,61,.06)",
@@ -112,7 +113,19 @@ function WeeklyChart({ days }) {
   );
 }
 
-export default function HRDashboard({ onNavigate }) {
+// Attendance page for Admin and all Managers.
+export function ManagementAttendance(props) {
+  return (
+    <HRDashboard
+      {...props}
+      attendanceOnly
+    />
+  );
+}
+export default function HRDashboard({
+  onNavigate,
+  attendanceOnly = false,
+}) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -164,16 +177,24 @@ export default function HRDashboard({ onNavigate }) {
     ["Half days", count(s.halfDayToday), "#7c3aed", "Recorded half days"],
     ["Not marked", count(s.notMarkedToday), "#64748b", "Attendance not recorded"],
     ["Pending leave requests", count(s.pendingLeaveRequests), "#ea580c", "Awaiting review"],
-    ["Late work starts", count(s.lateStarts), "#be185d", "Indexers only · no grace period"],
-    ["Average working hours", employees.some(e => e.working_hours != null) ? `${count(s.averageWorkingHours).toFixed(2)} h` : "—", "#0891b2", "Indexers with recorded work time"],
+    ["Late work starts", count(s.lateStarts), "#be185d", "Indexers & Team Leaders · no grace period"],
+    ["Average working hours", employees.some(e => e.working_hours != null) ? `${count(s.averageWorkingHours).toFixed(2)} h` : "—", "#0891b2", "Employees with recorded work time"],
   ];
   const go = (path) => onNavigate?.(path);
 
   return (
-    <CorePageShell breadcrumb="HR" title="HR Dashboard" description="Monitor workforce, attendance, leave requests and recruitment." headerExtra={<>
-      {data && <Typography sx={{ fontSize: 13, color: "#64748b" }}>{formatDate(data.date)} · IST</Typography>}
-      <Button variant="contained" startIcon={<RefreshRoundedIcon />} sx={blueButton} disabled={loading} onClick={() => setRefresh(v => v + 1)}>Refresh</Button>
-    </>}>
+    <CorePageShell
+      breadcrumb={attendanceOnly ? "Attendance" : "HR"}
+      title={attendanceOnly ? "Attendance" : "HR Dashboard"}
+      description={
+        attendanceOnly
+          ? "Monitor employee attendance, working hours and leave requests."
+          : "Monitor workforce, attendance, leave requests and recruitment."
+      }
+      headerExtra={<>
+        {data && <Typography sx={{ fontSize: 13, color: "#64748b" }}>{formatDate(data.date)} · IST</Typography>}
+        <Button variant="contained" startIcon={<RefreshRoundedIcon />} sx={blueButton} disabled={loading} onClick={() => setRefresh(v => v + 1)}>Refresh</Button>
+      </>}>
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}{data ? " Showing last successfully loaded data." : ""}</Alert>}
       {loading && !data && <Box sx={{ display: "grid", placeItems: "center", py: 8 }}><CircularProgress /></Box>}
       {data && <Box sx={{ display: "grid", gap: 2 }}>
@@ -184,21 +205,37 @@ export default function HRDashboard({ onNavigate }) {
           <Panel title="Today's attendance"><AttendanceChart summary={displayAttendance(data.attendanceSummary)} /></Panel>
           <Panel title="Last 7 days attendance"><WeeklyChart days={(data.weeklyAttendance || []).map(displayAttendance)} /></Panel>
         </Box>
-        <Panel title="Pending leave requests" action={<Button sx={buttonStyle} onClick={() => go("attendance")}>View all</Button>}>
-          <TableContainer><Table size="small"><TableHead><TableRow>{["Employee", "Leave type", "From", "To", "Status"].map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}</TableRow></TableHead><TableBody>
-            {(data.pendingLeaveRequests || []).map(r => <TableRow key={r.id} hover><TableCell>{r.employee_name}<Typography sx={{ fontSize: 11, color: "#64748b" }}>{r.employee_id}</Typography></TableCell><TableCell>{r.leave_type || "—"}</TableCell><TableCell>{formatDate(r.start_date)}</TableCell><TableCell>{formatDate(r.end_date)}</TableCell><TableCell><Chip size="small" color="warning" label="Pending" /></TableCell></TableRow>)}
-            {!data.pendingLeaveRequests?.length && <TableRow><TableCell colSpan={5} align="center">No pending leave requests.</TableCell></TableRow>}
-          </TableBody></Table></TableContainer>
-        </Panel>
-        <Box sx={twoColumns}>
-          <Panel title="Workforce overview">
-            {(data.workforce || []).map(r => <Box key={r.role} sx={{ mb: 1.4 }}><Box sx={{ display: "flex", justifyContent: "space-between", fontSize: 13, mb: .5 }}><span>{r.role}</span><strong>{count(r.count)}</strong></Box><Box sx={{ height: 7, bgcolor: "#e0e7f0", borderRadius: 2 }}><Box sx={{ height: 7, width: `${Math.min(100, count(r.count) / Math.max(1, count(s.totalEmployees)) * 100)}%`, bgcolor: "#3478ed", borderRadius: 2 }} /></Box></Box>)}
+        {!attendanceOnly && <>
+
+          <Panel title="Pending leave requests" action={<Button sx={buttonStyle} onClick={() => go("attendance")}>View all</Button>}>
+            <TableContainer><Table size="small"><TableHead><TableRow>{["Employee", "Leave type", "From", "To", "Status"].map(h => <TableCell key={h} sx={{ fontWeight: 700 }}>{h}</TableCell>)}</TableRow></TableHead><TableBody>
+              {(data.pendingLeaveRequests || []).map(r => <TableRow key={r.id} hover><TableCell>{r.employee_name}<Typography sx={{ fontSize: 11, color: "#64748b" }}>{r.employee_id}</Typography></TableCell><TableCell>{r.leave_type || "—"}</TableCell><TableCell>{formatDate(r.start_date)}</TableCell><TableCell>{formatDate(r.end_date)}</TableCell><TableCell><Chip size="small" color="warning" label="Pending" /></TableCell></TableRow>)}
+              {!data.pendingLeaveRequests?.length && <TableRow><TableCell colSpan={5} align="center">No pending leave requests.</TableCell></TableRow>}
+            </TableBody></Table></TableContainer>
           </Panel>
-          <Panel title="Recruitment overview" action={<Button sx={buttonStyle} onClick={() => go("recruitment")}>View all</Button>}>
-            {[["Active forms", recruitment.activeForms], ["Total applications", recruitment.totalApplications], ["New applications", recruitment.newApplications], ["Reviewed applications", recruitment.reviewedApplications], ["Shortlisted", recruitment.shortlisted], ["Selected", recruitment.selected]].map(([label, value]) => <Box key={label} sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", py: 1, borderBottom: "1px solid #e0e7f0" }}><Typography sx={{ fontSize: 13 }}>{label}</Typography><Typography sx={{ fontWeight: 800, color: "#2563eb" }}>{count(value)}</Typography></Box>)}
-          </Panel>
-        </Box>
-        <Panel title="Today's attendance monitoring" action={<Button sx={buttonStyle} onClick={() => go("our-team")}>Our Team</Button>}>
+          <Box sx={twoColumns}>
+            <Panel title="Workforce overview">
+              {(data.workforce || []).map(r => <Box key={r.role} sx={{ mb: 1.4 }}><Box sx={{ display: "flex", justifyContent: "space-between", fontSize: 13, mb: .5 }}><span>{r.role}</span><strong>{count(r.count)}</strong></Box><Box sx={{ height: 7, bgcolor: "#e0e7f0", borderRadius: 2 }}><Box sx={{ height: 7, width: `${Math.min(100, count(r.count) / Math.max(1, count(s.totalEmployees)) * 100)}%`, bgcolor: "#3478ed", borderRadius: 2 }} /></Box></Box>)}
+            </Panel>
+            <Panel title="Recruitment overview" action={<Button sx={buttonStyle} onClick={() => go("recruitment")}>View all</Button>}>
+              {[["Active forms", recruitment.activeForms], ["Total applications", recruitment.totalApplications], ["New applications", recruitment.newApplications], ["Reviewed applications", recruitment.reviewedApplications], ["Shortlisted", recruitment.shortlisted], ["Selected", recruitment.selected]].map(([label, value]) => <Box key={label} sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", py: 1, borderBottom: "1px solid #e0e7f0" }}><Typography sx={{ fontSize: 13 }}>{label}</Typography><Typography sx={{ fontWeight: 800, color: "#2563eb" }}>{count(value)}</Typography></Box>)}
+            </Panel>
+          </Box>
+        </>}
+
+        <Panel
+          title="Today's attendance monitoring"
+          action={
+            !attendanceOnly && (
+              <Button
+                sx={buttonStyle}
+                onClick={() => go("our-team")}
+              >
+                Our Team
+              </Button>
+            )
+          }
+        >
           <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.5, mb: 2 }}>
             <TextField size="small" label="Search employee" value={search} onChange={e => { setSearch(e.target.value); setPage(0); }} />
             <TextField select size="small" label="Status" value={status} onChange={e => { setStatus(e.target.value); setPage(0); }} sx={{ minWidth: 140 }}><MenuItem value="all">All statuses</MenuItem>{STATUSES.map(([key, label]) => <MenuItem key={key} value={key}>{label}</MenuItem>)}</TextField>
@@ -211,6 +248,15 @@ export default function HRDashboard({ onNavigate }) {
           <TablePagination component="div" count={filtered.length} page={currentPage} rowsPerPage={rowsPerPage} rowsPerPageOptions={[rowsPerPage]} onPageChange={(_, next) => setPage(next)} />
         </Panel>
       </Box>}
+
+      {attendanceOnly && (
+        <Box sx={{ mt: 2 }}>
+          <HRAttendance
+            onDecision={() => setRefresh(v => v + 1)}
+          />
+        </Box>
+      )}
+
     </CorePageShell>
   );
 }

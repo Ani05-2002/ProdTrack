@@ -24,37 +24,56 @@ const {
 
 // Create the HR router.
 const router = express.Router();
-
-// Require login and HR authorization for all HR routes.
+// Require login for all HR routes.
 router.use(authenticate);
-router.use(allowRoles("hr"));
 
-// Return HR dashboard statistics.
-router.get("/dashboard", getHRDashboard);
+// HR, Admin and all managers can manage attendance and leave.
+const attendanceRoles = allowRoles(
+    "hr",
+    "administrator",
+    "coreTeam"
+);
 
-// Return all active employees to HR.
-router.get("/our-team", getOurTeam);
-// Allow HR to view pending leave requests from all teams.
+// Attendance dashboard statistics.
+router.get(
+    "/dashboard",
+    attendanceRoles,
+    getHRDashboard
+);
+
+// Keep the existing Our Team access restricted to HR.
+router.get(
+    "/our-team",
+    allowRoles("hr"),
+    getOurTeam
+);
+
+// View pending leave requests.
 router.get(
     "/leave-requests",
+    attendanceRoles,
     getPendingLeaveRequests
 );
-// HR approves an Indexer or Team Leader leave request.
+
+// View approved and rejected leave history.
+router.get(
+    "/leave-requests/history",
+    attendanceRoles,
+    getReviewedLeaveRequests
+);
+
+// Approve leave requests.
 router.post(
     "/leave-requests/:id/approve",
+    attendanceRoles,
     approveLeaveRequest
 );
 
-// HR rejects an Indexer or Team Leader leave request.
+// Reject leave requests.
 router.post(
     "/leave-requests/:id/reject",
+    attendanceRoles,
     rejectLeaveRequest
 );
-// Allow HR to view approved and rejected leave history.
-router.get(
-  "/leave-requests/history",
-  getReviewedLeaveRequests
-);
 
-// Export the HR router.
 module.exports = router;

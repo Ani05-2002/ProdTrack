@@ -43,6 +43,71 @@ const roleNames = {
   administrator: "Administrator",
 };
 
+// Entry type is independent of the employee's current role.
+const isTeamEntry = (entry) =>
+  entry?.entry_type === "team";
+
+const isPersonalEntry = (entry) =>
+  entry?.entry_type === "personal";
+
+const getDailyEntryTypeLabel = (entry) => {
+  if (isTeamEntry(entry)) return "Team Entry";
+  if (isPersonalEntry(entry)) return "Personal Entry";
+  return "Unclassified";
+};
+
+const getReportEmployeeRole = (entry) => {
+  if (entry?.role_name) return entry.role_name;
+
+  const role = String(entry?.employee_role || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[-_\s]/g, "");
+
+  if (role === "lead" || role === "teamlead") {
+    return "Team Leader";
+  }
+
+  if (role === "indexer") return "Indexer";
+
+  return entry?.employee_role || "—";
+};
+
+// CSV and PDF use the same daily-entry column definitions.
+const DAILY_ENTRY_EXPORT_HEADINGS = [
+  "Employee",
+  "Employee Code",
+  "Role",
+  "Entry Type",
+  "Project",
+  "Production Date",
+  "Team Lead Category",
+  "Indexer Category",
+  "Received",
+  "Personal Completed",
+  "Batches Received",
+  "Personal Batches Processed",
+  "Status",
+  "Notes",
+];
+
+const getDailyEntryExportRow = (entry) => [
+  entry.employee_name || "",
+  entry.employee_code || "",
+  getReportEmployeeRole(entry),
+  getDailyEntryTypeLabel(entry),
+  entry.project_name || "",
+  entry.production_date || "",
+  entry.team_lead_category || "",
+  entry.indexer_category || "",
+  isTeamEntry(entry) ? Number(entry.received || 0) : "",
+  isPersonalEntry(entry) ? Number(entry.completed || 0) : "",
+  isTeamEntry(entry) ? Number(entry.batches_received || 0) : "",
+  isPersonalEntry(entry) ? Number(entry.batches_processed || 0) : "",
+  entry.status_name || entry.status || "",
+  entry.notes || "",
+];
+
 // =========================================================
 // SELECT FIELD
 // =========================================================
@@ -713,6 +778,7 @@ function ExistingReports({
                 ? "—"
                 : `${Number(employee.productivity).toFixed(2)}%`, // [6] Productivity.
               employee.id, // [7] Employee ID for filters.
+              getReportEmployeeRole(employee), // [8] Employee role.
             ];
           });
 
@@ -827,30 +893,19 @@ function ExistingReports({
       (a, b) =>
         Number(b.pending || 0) - Number(a.pending || 0)
     );
-  // Filter daily entries by role while preserving newest-first order.
-
+  // Filter daily entries by their stored entry type and selected date.
   const filteredDailyEntries = allDailyEntries.filter((entry) => {
-    // Show only the selected production date
     const entryDate = String(
       entry.production_date || ""
     ).slice(0, 10);
 
-    if (entryDate !== dailyEntriesDate) {
-      return false;
-    }
+    if (entryDate !== dailyEntriesDate) return false;
 
-    // Keep existing role filters
-    if (dailyEntryRole === "all") {
-      return true;
-    }
+    if (dailyEntryRole === "all") return true;
+    if (dailyEntryRole === "team") return isTeamEntry(entry);
+    if (dailyEntryRole === "personal") return isPersonalEntry(entry);
 
-    if (dailyEntryRole === "lead") {
-      return ["lead", "teamLead"].includes(
-        entry.employee_role
-      );
-    }
-
-    return entry.employee_role === "indexer";
+    return false;
   });
 
   // Filters the summary by the selected date and project.
@@ -912,6 +967,7 @@ function ExistingReports({
         "Reporting Category",
         "Received",
         "Completed",
+        "Extracted Documents",
         "Backlog",
         "Pending",
         "Batches Received",
@@ -926,6 +982,7 @@ function ExistingReports({
         row.categoryName || "Uncategorized",
         Number(row.received || 0),
         Number(row.completed || 0),
+        Number(row.extractedDocuments || 0),
         Number(row.backlog || 0),
         Number(row.pending || 0),
         Number(row.batchesReceived || 0),
@@ -978,43 +1035,10 @@ function ExistingReports({
         return;
       }
 
-      // Define the CSV columns.
-      const headings = [
-        "Employee",
-        "Employee Code",
-        "Role",
-        "Project",
-        "Production Date",
-        "Team Lead Category",
-        "Indexer Category",
-        "Received",
-        "Completed",
-        "Batches",
-        "Status",
-        "Notes",
-      ];
+      const headings = DAILY_ENTRY_EXPORT_HEADINGS;
 
-      // Export only entries matching the selected role filter.
-      const reportRows = filteredDailyEntries.map((entry) => {
-        const isTeamLead = ["lead", "teamLead"].includes(
-          entry.employee_role
-        );
-
-        return [
-          entry.employee_name,
-          entry.employee_code,
-          isTeamLead ? "Team Lead" : "Indexer",
-          entry.project_name,
-          entry.production_date,
-          entry.team_lead_category || "",
-          entry.indexer_category || "",
-          isTeamLead ? Number(entry.received || 0) : "",
-          !isTeamLead ? Number(entry.completed || 0) : "",
-          !isTeamLead ? Number(entry.batches_processed || 0) : "",
-          entry.status_name || "",
-          entry.notes || "",
-        ];
-      });
+      // CSV respects the currently selected date and entry-type filter.
+      const reportRows = filteredDailyEntries.map(getDailyEntryExportRow);
 
       // Escape CSV values and protect spreadsheet applications from formula injection.
       const escapeCsvValue = (value) => {
@@ -1062,6 +1086,7 @@ function ExistingReports({
 
     const headings = [
       "Employee",
+      "Role",
       "Project",
       "Target",
       "Completed",
@@ -1072,6 +1097,7 @@ function ExistingReports({
     // Export the same values shown in the employee table.
     const reportRows = employees.map((employee) => [
       employee[1],
+      employee[8],
       employee[2],
       employee[3],
       employee[4],
@@ -1117,8 +1143,8 @@ function ExistingReports({
       return;
     }
 
-    // Use all records for the date so both roles are exported,
-    // regardless of the currently selected role tab.
+    // Preserve the existing Excel behavior: export every entry type for
+    // the selected date, regardless of the currently selected entry-type tab.
     const entries = allDailyEntries
       .filter(
         (entry) =>
@@ -1152,26 +1178,22 @@ function ExistingReports({
         "Entry ID",
         "Employee",
         "Role",
+        "Entry Type",
         "Team Lead Category",
         "Indexer Category",
         "Batch / Job",
         "Documents Received",
-        "Indexer Completed",
-        "Team Lead Completed",
+        "Personal Completed",
+        "Team Completed (Saved)",
         "Extracted Documents",
         "Documents Pending",
         "Batches Received",
-        "Indexer Batches Processed",
-        "Team Lead Batches Processed",
+        "Personal Batches Processed",
+        "Team Batches Processed (Saved)",
         "Batches Pending",
         "Status",
         "Notes",
       ];
-
-      const isTeamLead = (entry) =>
-        ["lead", "teamLead", "team_lead"].includes(
-          entry.employee_role
-        );
 
       // Prevent user-entered text from becoming Excel formulas.
       const safeText = (value) => {
@@ -1186,29 +1208,29 @@ function ExistingReports({
           : Number(value);
 
       const createEntryRow = (entry) => {
-        const lead = isTeamLead(entry);
+        const team = isTeamEntry(entry);
+        const personal = isPersonalEntry(entry);
 
         return [
           selectedDate,
           safeText(entry.project_name),
           entry.id,
           safeText(entry.employee_name),
-          lead ? "Team Lead" : "Indexer",
+          safeText(getReportEmployeeRole(entry)),
+          getDailyEntryTypeLabel(entry),
           safeText(entry.team_lead_category),
           safeText(entry.indexer_category),
           safeText(entry.batch_ref),
-          lead ? count(entry.received) : "",
-          !lead ? count(entry.completed) : "",
-          lead ? count(entry.team_lead_docs_completed) : "",
-          lead ? count(entry.extracted_documents) : "",
+          team ? count(entry.received) : "",
+          personal ? count(entry.completed) : "",
+          team ? count(entry.team_lead_docs_completed) : "",
+          team ? count(entry.extracted_documents) : "",
           count(entry.documents_pending),
-          lead ? count(entry.batches_received) : "",
-          !lead ? count(entry.batches_processed) : "",
-          lead
-            ? count(entry.team_lead_batches_processed)
-            : "",
+          team ? count(entry.batches_received) : "",
+          personal ? count(entry.batches_processed) : "",
+          team ? count(entry.team_lead_batches_processed) : "",
           count(entry.batches_pending),
-          safeText(entry.status_name),
+          safeText(entry.status_name || entry.status),
           safeText(entry.notes),
         ];
       };
@@ -1221,7 +1243,7 @@ function ExistingReports({
 
         sheet.getColumn(2).width = 32;
         sheet.getColumn(4).width = 28;
-        sheet.getColumn(19).width = 48;
+        sheet.getColumn(headings.length).width = 48;
       });
 
       const styleHeader = (row) => {
@@ -1326,9 +1348,10 @@ function ExistingReports({
           horizontal: "left",
         };
 
-        const teamLeadEntries = projectEntries.filter(isTeamLead);
-        const indexerEntries = projectEntries.filter(
-          (entry) => !isTeamLead(entry)
+        const teamEntries = projectEntries.filter(isTeamEntry);
+        const personalEntries = projectEntries.filter(isPersonalEntry);
+        const unclassifiedEntries = projectEntries.filter(
+          (entry) => !isTeamEntry(entry) && !isPersonalEntry(entry)
         );
 
         const addSection = (title, rows) => {
@@ -1348,14 +1371,21 @@ function ExistingReports({
         };
 
         addSection(
-          `TEAM LEAD ENTRIES (${teamLeadEntries.length})`,
-          teamLeadEntries
+          `TEAM ENTRIES (${teamEntries.length})`,
+          teamEntries
         );
 
         addSection(
-          `INDEXER ENTRIES (${indexerEntries.length})`,
-          indexerEntries
+          `PERSONAL ENTRIES (${personalEntries.length})`,
+          personalEntries
         );
+
+        if (unclassifiedEntries.length > 0) {
+          addSection(
+            `UNCLASSIFIED ENTRIES (${unclassifiedEntries.length})`,
+            unclassifiedEntries
+          );
+        }
 
         projectSheet.addRow([]);
       }
@@ -1380,7 +1410,7 @@ function ExistingReports({
 
       allSheet.autoFilter = {
         from: "A1",
-        to: `S${allSheet.rowCount}`,
+        to: `T${allSheet.rowCount}`,
       };
 
       // --------------------------------------------------
@@ -1480,7 +1510,7 @@ function ExistingReports({
 
         const excelDate =
           year && month && day
-            ? new Date(year, month - 1, day)
+            ? new Date(Date.UTC(year, month - 1, day))
             : dateText;
 
         worksheet.addRow([
@@ -1606,6 +1636,60 @@ function ExistingReports({
   };
 
   const handlePdfDownload = () => {
+    // Export individual daily entries for Admin and Core Team.
+    if (
+      reportType === "allEntries" &&
+      ["administrator", "coreTeam"].includes(roleKey)
+    ) {
+      if (filteredDailyEntries.length === 0) {
+        toast.info("No daily entries available to export");
+        return;
+      }
+
+      const pdf = new jsPDF({
+        orientation: "landscape",
+        unit: "mm",
+        format: "a4",
+      });
+
+      const entryFilterLabel =
+        dailyEntryRole === "team"
+          ? "Team Entries"
+          : dailyEntryRole === "personal"
+            ? "Personal Entries"
+            : "All Entries";
+
+      pdf.setFontSize(16);
+      pdf.text("ProdTrack Daily Entries Report", 14, 16);
+
+      pdf.setFontSize(10);
+      pdf.text(
+        `Date: ${dailyEntriesDate} | ${entryFilterLabel}`,
+        14,
+        24
+      );
+
+      autoTable(pdf, {
+        startY: 30,
+        head: [DAILY_ENTRY_EXPORT_HEADINGS],
+        body: filteredDailyEntries.map(getDailyEntryExportRow),
+        theme: "grid",
+        margin: { left: 8, right: 8 },
+        headStyles: {
+          fillColor: [47, 109, 246],
+          textColor: [255, 255, 255],
+        },
+        styles: {
+          fontSize: 6.5,
+          cellPadding: 1.4,
+          overflow: "linebreak",
+        },
+      });
+
+      pdf.save(`prodtrack-daily-entries-${dailyEntriesDate}.pdf`);
+      return;
+    }
+
     if (employees.length === 0) {
       toast.info("No report data is available to export");
       return;
@@ -1637,6 +1721,7 @@ function ExistingReports({
       startY: 38,
       head: [[
         "Employee",
+        "Role",
         "Project",
         "Target",
         "Completed",
@@ -1645,6 +1730,7 @@ function ExistingReports({
       ]],
       body: employees.map((employee) => [
         employee[1],
+        employee[8],
         employee[2],
         employee[3],
         employee[4],
@@ -1993,7 +2079,7 @@ function ExistingReports({
                     key={employee[7]}
                     value={employee[7]}
                   >
-                    {employee[1]}
+                    {employee[1]} — {employee[8]}
                   </MenuItem>
                 ))}
               </SelectField>
@@ -2516,17 +2602,27 @@ function ExistingReports({
                         {employee[0]}
                       </Avatar>
 
-                      <Typography
-                        sx={{
-                          fontSize: 13,
-                          color: "#6A7585",
-                          whiteSpace: "normal",
-                          overflowWrap: "anywhere",
-                          pr: 2,
-                        }}
-                      >
-                        {employee[1]}
-                      </Typography>
+                      <Box sx={{ minWidth: 0, pr: 2 }}>
+                        <Typography
+                          sx={{
+                            fontSize: 13,
+                            color: "#6A7585",
+                            whiteSpace: "normal",
+                            overflowWrap: "anywhere",
+                          }}
+                        >
+                          {employee[1]}
+                        </Typography>
+                        <Typography
+                          sx={{
+                            fontSize: 11,
+                            color: "#718096",
+                            overflowWrap: "anywhere",
+                          }}
+                        >
+                          {employee[8]}
+                        </Typography>
+                      </Box>
                     </Box>
 
                     {/* PROJECT */}
@@ -2816,11 +2912,11 @@ function ExistingReports({
               title={`All Daily Entries — ${dailyEntriesDate}`}
               headerActions={
                 <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
-                  {/* Switch between all records, Team Leads and Indexers. */}
+                  {/* Switch between all records, team entries and personal entries. */}
                   {[
                     { label: "All Entries", value: "all" },
-                    { label: "Team Lead", value: "lead" },
-                    { label: "Indexer", value: "indexer" },
+                    { label: "Team Entries", value: "team" },
+                    { label: "Personal Entries", value: "personal" },
                   ].map((option) => (
                     <Button
                       key={option.value}
@@ -2856,14 +2952,16 @@ function ExistingReports({
                   label: "EMPLOYEE",
                 },
 
-                // Display employee role.
+                // Display actual employee role and production entry type.
                 {
                   key: "employee_role",
                   label: "ROLE",
-                  render: (row) =>
-                    ["lead", "teamLead"].includes(row.employee_role)
-                      ? "Team Lead"
-                      : "Indexer",
+                  render: (row) => getReportEmployeeRole(row),
+                },
+                {
+                  key: "entry_type",
+                  label: "ENTRY TYPE",
+                  render: (row) => getDailyEntryTypeLabel(row),
                 },
 
                 // Display project name.
@@ -2884,34 +2982,34 @@ function ExistingReports({
                   label: "INDEXER CATEGORY",
                 },
 
-                // Display received documents for Team Leads.
+                // Team entries record received documents.
                 {
                   key: "received",
                   label: "RECEIVED",
                   render: (row) =>
-                    ["lead", "teamLead"].includes(row.employee_role)
+                    isTeamEntry(row)
                       ? Number(row.received || 0)
                       : "—",
                 },
 
-                // Display completed documents for Indexers.
+                // Personal entries record each worker's own completed documents.
                 {
                   key: "completed",
                   label: "COMPLETED",
                   render: (row) =>
-                    row.employee_role === "indexer"
+                    isPersonalEntry(row)
                       ? Number(row.completed || 0)
                       : "—",
                 },
 
-                // Display received batches for Team Leads and processed batches for Indexers.
+                // Team entries show batches received; personal entries show batches processed.
                 {
                   key: "batches_processed",
                   label: "BATCHES",
                   render: (row) =>
-                    ["lead", "teamLead"].includes(row.employee_role)
+                    isTeamEntry(row)
                       ? Number(row.batches_received || 0)
-                      : row.employee_role === "indexer"
+                      : isPersonalEntry(row)
                         ? Number(row.batches_processed || 0)
                         : "—",
                 },
